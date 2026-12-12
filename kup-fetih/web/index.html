@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Küp Fetih</title>
+<!--
+  Küp Fetih: harita üzerinde toprak fethetme strateji oyunu (Avrupa, Kuzey Afrika kıyısı, Orta Doğu).
+  Küp Evreni platformunda çalışır (tek başına da açılır). Kayıt anahtarı: kupFetih.
+  Senaryolar: Normal (günümüz ülkeleri, herkes herkese karşı) · 1. Dünya Savaşı (1914, İtilaf / İttifak / tarafsızlar)
+              · 2. Dünya Savaşı (1939, Müttefikler / Mihver / tarafsızlar).
+  Harita: kup-fetih/harita/ (Natural Earth sınırlarından üretilir; harita.jpg arazi resmi, kara.png kara maskesi,
+          HARITA verisi aşağıda harita-uret.js çıktısından gömülü). Izgara W×H küp; her küp bir ülkenin ya da deniz.
+  Kurallar: askerler toprakla çoğalır (üst sınır: toprak + şehirler); saldırı gücü (%) kadar asker seçilen yere yürür,
+            sınırdaki küpleri tek tek alır. Küp bedeli: arazi (çayır 1, orman 1,5, çöl 1,8, dağ 2,5) × düşmanın asker yoğunluğu;
+            kale çevresi ×2,5, başkent ×3, denizden çıkarma ×3. Altınla şehir (üst sınır +) ve kale (savunma) kurulur.
+  Kazanma: Normal'de karanın %50'si; savaş senaryolarında ittifakının %70'i ya da düşman ittifakın yok olması.
+  Kontroller: tıkla: saldır · sürükle: kaydır · tekerlek / iki parmak: yakınlaş · Q/E saldırı gücü · C şehir · F kale ·
+              Space başkente git · 1/2/3 hız · Esc / P duraklat. Dokunmatik: dokun, sürükle, iki parmakla yakınlaş.
+  Godot sürümü: godot/betikler/fetih.gd (aynı kurallar, aynı kayıt).
+  Test kancası: window.step(sn) oyunu elle ilerletir; window.fetih iç durumu verir.
+-->
+<style>
+  :root { --panel: rgba(18, 24, 36, 0.82); --line: rgba(255,255,255,0.16); --text: #f4f6fa; --gold: #ffd23f; --card: #f5f7fb; --ink: #1c2433; --muted: #5d6677; --go: #16a34a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #163e6e; color: var(--text); font-family: "Nunito", "Trebuchet MS", system-ui, sans-serif;
+    overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+  #harita { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .pnl { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(4px); }
+  #ust { position: fixed; left: 10px; top: 10px; padding: 8px 12px; display: none; min-width: 210px; }
+  #ust .ad { font-weight: 800; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  #ust .sat { font-size: 15px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #ust .sat small { color: #aeb7c7; }
+  .renk { width: 14px; height: 14px; border-radius: 4px; display: inline-block; flex: none; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+  #sira { position: fixed; right: 10px; top: 10px; padding: 8px 10px; display: none; width: 210px; font-size: 13.5px; }
+  #sira .s { display: flex; align-items: center; gap: 6px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
+  #sira .s b { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #sira .s.ben { color: var(--gold); font-weight: 800; }
+  #sira .takim { margin: 2px 0 6px; }
+  .cubuk { height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; display: flex; }
+  .cubuk i { display: block; height: 100%; }
+  #alt { position: fixed; left: 0; right: 0; bottom: 10px; margin: 0 auto; width: fit-content; padding: 8px 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 20px); }
+  #alt .grup { display: flex; gap: 6px; align-items: center; }
+  .btn { background: #2a3446; border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 14px; white-space: nowrap; }
+  .btn:hover { background: #34405a; } .btn.sec { background: #ffd23f; color: #1c2433; } .btn:disabled { opacity: .45; cursor: default; }
+  .btn.go { background: var(--go); color: #fff; } .btn.mavi { background: #3a86ff; color: #fff; }
+  #oran { width: 130px; accent-color: #ffd23f; }
+  #oranYazi { font-weight: 800; font-variant-numeric: tabular-nums; min-width: 78px; font-size: 14px; }
+  #kamera { position: fixed; right: 10px; bottom: 10px; display: none; flex-direction: column; gap: 6px; }
+  #kamera .btn { width: 42px; height: 42px; padding: 0; font-size: 20px; }
+  #toasts { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; z-index: 5; }
+  .toast { background: rgba(10,14,22,.88); border-radius: 12px; padding: 7px 14px; font-weight: 700; font-size: 15px; animation: gir .25s ease-out; max-width: 90vw; text-align: center; }
+  @keyframes gir { from { transform: translateY(-8px); opacity: 0; } }
+  #ipucu { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); background: rgba(10,14,22,.8); border-radius: 12px; padding: 6px 14px; font-size: 14px; display: none; white-space: nowrap; pointer-events: none; }
+  .perde { position: fixed; inset: 0; background: rgba(6, 12, 22, 0.55); display: none; align-items: center; justify-content: center; z-index: 10; padding: 12px; }
+  .perde.on { display: flex; }
+  .kart { background: var(--card); color: var(--ink); border-radius: 18px; padding: 20px 22px; width: min(520px, 100%); max-height: calc(100% - 10px); overflow-y: auto; box-shadow: 0 16px 40px rgba(0,0,0,.4); }
+  .kart h1 { margin: 0 0 6px; font-size: 28px; color: #b45309; } .kart h2 { margin: 16px 0 8px; font-size: 17px; color: #4b5563; }
+  .kart p { margin: 6px 0; color: var(--muted); line-height: 1.45; }
+  .kart .btn { background: #e3e7ef; color: var(--ink); } .kart .btn:hover { background: #d3d9e5; } .kart .btn.sec { background: #1c2433; color: #fff; }
+  .kart .btn.go { background: var(--go); color: #fff; } .kart .btn.mavi { background: #3a86ff; color: #fff; }
+  .satir { display: flex; gap: 8px; flex-wrap: wrap; } .satir .btn { flex: 1; }
+  .senaryo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .senaryo .btn { padding: 12px 6px; text-align: center; line-height: 1.25; white-space: normal; }
+  .senaryo .btn small { display: block; font-weight: 600; opacity: .75; font-size: 12px; margin-top: 3px; }
+  .istat { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 10px 0; }
+  .istat div { background: #e8ecf4; border-radius: 10px; padding: 8px 10px; } .istat b { display: block; font-size: 20px; color: var(--ink); }
+  .istat span { font-size: 13px; color: var(--muted); }
+  #secim { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); padding: 10px 14px; display: none; text-align: center; z-index: 4; min-width: min(420px, calc(100% - 20px)); }
+  #secim .baslik { font-size: 18px; font-weight: 800; }
+  #secim .bilgi { font-size: 14px; color: #c9d1de; margin: 4px 0 8px; min-height: 20px; }
+  .liste { max-height: 40vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+  .liste button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; background: #e8ecf4; color: var(--ink); text-align: left; font-weight: 700; }
+  .liste button span.b { margin-left: auto; color: var(--muted); font-weight: 600; font-size: 13px; }
+  @media (max-width: 720px) {
+    #sira { width: 160px; font-size: 12px; } #ust { min-width: 0; } #ust .sat { font-size: 13px; } #ust .ad { font-size: 15px; }
+    #oran { width: 92px; } .btn { padding: 7px 9px; font-size: 13px; } #ipucu { bottom: 120px; font-size: 13px; }
+  }
+  @media (max-height: 520px) {
+    #ust { padding: 5px 9px; top: 6px; left: 6px; } #ust .ad { font-size: 13px; } #ust .sat { font-size: 12px; margin-top: 1px; }
+    #sira { top: 6px; right: 6px; width: 150px; font-size: 11.5px; padding: 5px 8px; } #sira .s { padding: 1px 0; }
+    #alt { bottom: 6px; padding: 5px 8px; gap: 6px; } .btn { padding: 6px 9px; font-size: 12.5px; } #oran { width: 90px; } #oranYazi { font-size: 12.5px; min-width: 64px; }
+    #kamera { display: none !important; } #toasts { top: 6px; } .toast { font-size: 13px; padding: 5px 11px; } #ipucu { bottom: 58px; font-size: 12.5px; }
+    #secim { top: 6px; padding: 6px 10px; } #secim .baslik { font-size: 15px; } #secim .bilgi { margin: 2px 0 5px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="harita"></canvas>
+<div id="ust" class="pnl"></div>
+<div id="sira" class="pnl"></div>
+<div id="secim" class="pnl">
+  <div class="baslik">🗺️ Ülkeni seç</div>
+  <div class="bilgi" id="secimBilgi">Haritada bir ülkeye dokun</div>
+  <div class="satir"><button class="btn" id="btnRastgele">🎲 Rastgele</button><button class="btn" id="btnListe">📋 Listeden seç</button><button class="btn go" id="btnBasla" disabled>▶ Başla</button></div>
+</div>
+<div id="alt" class="pnl">
+  <div class="grup"><span>⚔️</span><input type="range" id="oran" min="5" max="100" step="5" value="30"><span id="oranYazi">%30</span></div>
+  <div class="grup"><button class="btn" id="btnSehir"></button><button class="btn" id="btnKale"></button></div>
+  <div class="grup"><button class="btn" id="btnHiz">⏩ 1×</button><button class="btn" id="btnDur">⏸ Dur</button></div>
+</div>
+<div id="kamera"><button class="btn" id="btnYak">＋</button><button class="btn" id="btnUzak">－</button><button class="btn" id="btnEv">📍</button></div>
+<div id="ipucu"></div>
+<div id="toasts"></div>
+<div class="perde" id="pMenu"><div class="kart" id="kMenu"></div></div>
+<div class="perde" id="pYardim"><div class="kart" id="kYardim"></div></div>
+<div class="perde" id="pListe"><div class="kart" id="kListe"></div></div>
+<div class="perde" id="pDur"><div class="kart" id="kDur"></div></div>
+<div class="perde" id="pSon"><div class="kart" id="kSon"></div></div>
+
+<script>
+"use strict";
+// ================================================================ Harita verisi (harita-uret.js çıktısı; harita-yerlestir.js ile güncellenir)
+const HARITA = /*HARITA*/{"W":192,"H":144,"lon0":-11,"lon1":47,"lat0":29.5,"lat1":61.5,"arazi":"53.5c4o17d9o4c2o13.2o6c10o4c7o13c5o7c4o13c12o2c52.6c2o16d18o13.9c8o5c7o12c6o7c5o12c12o1c1o53.5c13d9c14o13.6c2o2c7o5c7o12c2o1c1o11c3o10c13o1c2o33.1c19.4c12d12c2o4c7o13.6c2o2c4o8c7o10c3o12c1o2c4o6c14o2c2o31.2o21.2c11d1o3c2o16c7o12.20c3.5o10c3o11c9o4c19o31.2o20.1c1o11d3o1c4o15c9o3.2c6.13c10.3o8c1o1c4o11c9o4c19o32.1o21.11d2c1o2c4o16c9o12.1c1.5c18.5c8o12c4o2c2o4c12o2c2o1c2o53.11d5o1c4o15c10o32.3o8c7o11c5o1c3o4c4o1c14o54.9d1c5o1c5o14c4o5c23.3c5.4o9c5o12c11o1c1o6c14o53.9d3c4o1c1o1.2o9c2o4c3o6c18.3c2o5c6o9c5o7c1o4c10o10c14o27.1c28.5d3c4o2c1o1.3o8c3o3c3o5c17.3c1o1c3o20c4o8c2o1c12o10c13o25.2c28.5d3c5o5.3o7c4o2c3o4c14.2c2.2c6o20c4o8c2o2c11o11c6o1c5o55.4d4c4o6.3o6c4o4c1o3c20.3c5o20c4o12c12o12c4o2c2o1c1o15.1c4.6c29.8c3o7.3o6c5o5c17.4c2.2c5o20c5o11c4o1c7o10c6o2c2o1c1o14.2c3.7c31.7c1o9.1o7c5o5c17.1o2c4.2c5o19c6o6c1o3c3o4c6o7c8o6c13.2c4.5c34.5c11.7c7o4c17.1o7.1c6o18c8o4c1o3c2o6c5o6c9o6c13.1c4.6c51.7c6o4c6.2c17.7o17c8o15c8o6c6o8c12.1c2.1c1.13c40.1o5.6c4o6c5.2c10.2o1c5.7o17c6o9c2o5c8o7c5o9c14.2c1.13c39.2o1c4.5c5o5c5.2o1c9.2o3c4.1c6o17c7o7c3o5c8o7c5o9c16.1c1.12c35.5o1c6.5c4o5c1.1c4.1o9.3o3c4.1c6o18c5o8c3o5c8o7c5o9c17.12c35.2o1.4o6.14c16.3o7c6o19c4o19c6o7c5o9c16.5c1o6c36.1c6o7.14c14.1c3o7c2o1c1o4c2o3c2o11c3o3c2o15c5o7c6o8c16.4c2o6c35.4c5o7.13c14.1c3o14c6o1c3o9c3o2c4o14c4o8c6o8c16.1c1.4o6c35.9c6.12c16.2c2o14c6o2c4o7c3o1c5o12c5o10c4o9c18.4o4c1.1c35.1o7c5.1o8c21.2c1o16c6o2c3o7c3o1c5o7c2o3c4o11c3o10c15.2c1.1o1.2o8c33.1o6c4.1o1.2c1.5c22.2c1o15c7o1c3o7c2o2c7o12c3o11c3o10c17.2o1c1.10c32.5c1o1.1o1c1.1c2o2c1.5c22.18c10o8c2o2c7o14c5o20c17.1o3.10c34.1c5o1c1.3c1o2.4c23.4c6o7c5o2c2o1c1o7c2o2c8o13c7o19c9.1o6c4.3c3o6c33.3o1.2o1c2.3c8.1c20.4c7o6c3o6c2o32c6o20c8.3o6c2.4c5o4c32.6o2.2c1.2o26.2c13o13c3o24c12o4c2o16c8.4o1c3o2c3.1c3.3o4c33.4o4.1c2o17.1o4c4.2c15o10c1o1c3o19c1o4c11o4c4o15c9.3o6c6.4o6c32.4o3.1c4.1c1.2o9.2o5c3.4c3o1c9o11c5o24c10o6c1o17c3.9o6c3.1c3.3o7c30.5o3c4.3c2o7.4o12c3o2c7o11c9o19c1o2c1o3c4o25c3.2c10o2c10.1o8c30.3o3c1o2.2o3c3o2.8o11c5o2c1o2c2o4c5o2c11o1c2o15c1o7c2o8c1o8c1o1c3o3c1o4.2c9o1c10.2o8c29.3o1c7o5c1o1c1.4c5o2c5o4c8o6c13o1c1o1c7o18c1o22c10o3.6c6o1c10.2o9c23.3o1.2o3c6o14c4o1c9o1c10o3c14o1c1o1c7o17c5o15c2o1c11o3.6c6o1c5.1o4.11c18.2c2o1.6o3c6o14c13o2c10o2c15o1c8o13c1o2c8o15c1o1c11o6.3c6o2c5.1c4o11c16.5c7o3c6o3c1o11c12o2c10o1c25o19c3o16c2o1c11o5.4c5o3c4.2c4o10c1.3c11.17c6o2c3o13c8o3c7o4c25o36c3o3c10o5.1o5c2o3c7.5o14c10.17c5o3c3o13c9o1c5o9c8o4c11o10c3o23c3o3c10o4.5o7c7.1c3o13c2o9.18c5o2c4o2c3o8c14o11c7o5c11o3c1o3c9o19c3o4c3o1c3o2c2.1c7o5c7.18c2o9.18c1o7c2o1c7o6c14o11c7o5c27o27c2o1c1o4c3.7o1c9.1o19c1o9.28c10o5c14o11c7o5c27o17c2o11c1o4c2.2c5o1c9.3o18c1o8.27c3o1c8o6c12o11c7o5c29o15c2o12c1o4c4.4o15.16c9.28c11o7c11o12c8o4c17o1c12o14c3o7c1o3c1o4c25.1c1.11c1o1c1o7.15c1o8c1o7c7o3c3o1c12o13c1o2c3o1c15o3c1o3c12o15c3o2c4o2c3o3c22.16c3o4.1o15c6o15c4o3c11o24c17o7c15o25c3o1c21.17c2o2.4o13c9o19c13o13c3o8c14o10c11o1c4o19c1o4c4o21.12c8.5o13c9o18c13o12c5o8c14o11c9o3c3o18c3o1c6o20.5c16.4o14c10o17c13o12c5o9c13o1c1o9c10o1c5o16c3o1c7o18.1o2c2.1c17.3o17c7o19c13o11c1o1c2o9c16o9c16o20c7o18.2c21.1c1o19c4o1c1o21c7o1c6o20c18o7c6o1c7o1c2o13c1o7c6o38.51c4o5d2o23c18o8c3o2c6o14c5o6c7o30.3o4.2o30c3o1c2o14c3o13d4c1o21c11o8c1o3c4o15c6o6c7o30.5o2.2o15c1o14c8o12c3o19d20c2o3c6o6c3o1c1o2c2o16c6o5c8o31.8o30c8o12c3o21d19c10o12c4o15c6o5c8o31.7o55c21d47c2o22c1o1c5o22.5c4.3o39c1o32c10d7c1o35c5o24c4o21.8c5o19c1o18c2o33c2o8d5c3o34c5o19c1o5c2o1c21.6c6o18c4o16c4o30c5o8d1c6o24c2o8c3o1c2o18c2o7c21.7c4o18c6o11c1o3c4o13c1o4c1o10c6o1c8d4o26c4o6c3o1c2o18c3o6c22.6c5o17c6o15c4o6c9d1o14c5o3c7d3o1c1o24c3o8c4o20c3o5c26.3c6o12c4o1c4o15c2o18d1o13c4o5c6d1o4c3o34c2o28c28.2c5o1c3o6c7o2c3o13c21d2o22c6d4c4o33c3o27c29.1c11o4c12o11c23d25c6d3c5o31c4o1.26c29.2o3c8o4c10o8c26d1o26c7d1c3o1c6o25c5.10o5c2o10c30.5c6o1c1o3c10o5c28d1o28c6d2c2o3c5o22c5.10o2c1o3c4o9c31.4c8o2c1o3c7o4c23d2c4o30c5d1c4o1c5o4c3.12c8.11o6c4o9c32.12c3o2c7o2c18d5c8o31c4d8o6c4.11c10.8o8c4o9c32.12c3o4c5o18d7c3o2d2o31c5d6o7c11.4c10.9o8c4o9c32.10c4o7c1o2c14d2c1o10c4d30c7d6o6c11.5c10.17c3o9c1o33.8c4o10c13d4c1o6c3.1c5d2c1o20c13d6o5c10.8c8.30c1o32.9c4o10c11d1c1o3c3o3c4.2c7d1o17c16d7o4c9.9c2.2o1.1o1.32c32.9c4o9c9d9c1o4c4.3c1.7d15c16d7o5c11.9c2o1.1o33c32.22c7d17c4.1c2.1c7d14c10d11c2o5c12.6c7.32c32.19c1o1c7d17c8.2c7d5c1o8c5d19c15.4c9.2d30c32.16c4o8d1c6d10c9.2c7d37c15.3c12.3d26c33.3c2o10c5o8d1c3d3.4d7c9.2c7d36c32.4d24c32.2c2o11c5o7d2c3d5.4d5c9.3c7d11c1o23c34.4d22c32.3c2o10c5o6d5c7.4d6c8.3c8d32c36.5d20c9.10c12.4c2o11c5o3d4c10.5d6c8.4c7d31c37.6d18c8.10c10d2c1d4c3o10c1o2.4o4c12.1c4d6c9.3c6d29c1o1c38.8d1o8c1o5c6.2o1c19d1c6d4o8c8.3c13.2c5d4c11.3c5d28c41.11d11c6.2c20d1c15d3c25.2c5d4c11.3c5d8c15d4c43.11d8c1o7.1c18d3c18d20.1o2.1c2.3c4d3c13.2c5d6c17d3c44.12d4c1o2c7.11c2o12c1o14d18.3o5.4c4d2c14.2c5d6c15d3c46.2o12d2c2o7.24c8o8d18.1c2o7.3c5d1c15.1c4d14c2d8c46.1o5c10d1c1o7.21c5o2c6o6c18.3c8.4c4d2c14.4d25c18.1c26.7c11d7.20c12o8c18.3c9.4c4d5c11.4d20c1o3c15.3c1o5c21.9c9d7.16c15o7c21.1c11.4c4d3o12.4d20c2o3c13.2o2d1o6d2c18.10c8d7.15c17o5c35.4c4d3o11.1c4d19c4o2c10.15d17.9c2o2c6d7.15c8o1c8o3c24.2c14.1c4d4o1c9.1c3d20c1o1c2o9c2.20d11.3d14c4d7.20c1o7c4o26.4c14.1c4d2o4c7.2c2d19c2o1c2o2.8c36d15c2d7.28c4o24.6c15.1c4d7c4.16c7.1c1o2c6.6c10d4o2c2o18d17c7.2c1o2c2o21c3o26.5c17.3d7c5.6c1d8c8.1c3.1c3.16c4o3c3o4c10d20c7.1c6o21c3o26.5c17.1c3d2c2.3c4.5c3d2c2.4c6.25c4o2c7o31c7.1c6o21c2o12.1o14.5c18.3d2c4.2c4.4c4d1c4.1c7.25c4o2c8o1c1o28c6.2c8o19c1o9.2c17.5c19.2d1c11.4c4d2c11.26c3o1c8o31c6.7c4o19c8.3c1o16.5c20.2d1c10.5c3d3c10.29c6o34c6.10c2o18c10.1c17.5c20.2d2c10.4c4d2c10.1c1.28c1o29c5o4c5.11c3o17c28.4c21.3d1c11.4c3d1c1.1c8.2c1.58c5o4c5.11c4o16c4.1c23.2c24.1d2c12.3c3d3c11.1c1o56c3o1c1o4c5.11c4o12c2o3c52.3c12.1c1.2c3d5c9.2c3o37c15d1c2o7c6.10c4o13c1o2c53.3c14.2c4d5c5.1c1.1o37c20d1c4o5c7.9c4o15c52.1c1.2c13.1c3.2d1.1d5c5.35c25d1o1c4o4c7.11c1o8c2o5c44.12c17.2c2d5c1.1c8.28c27d3o1c3o4c7.20c1o2c1o3c43.10c20.6c2.1c2.1c6.25c1o1c23d4c9o4c7.20c1o5c1o44.9c20.3o4c5.1c6.7c2d3c4o5c2o19d5c4o1c5o2d7c7.21c1o2c49.7c21.4o1.1c13.5c32d8c10o4d6c7.24c35.4o12.5c21.4o15.4c29d12c10o4d6c15.15c19.3c5.4c1o1.8o1.1o11.3c21.1o4c17.1c27d1o13c10o5d5c15.12c19.16c8o3c12.1c24.3c15.2c1.1c6d3.10d1.3d1.4o16c4o2c5d5c15.6c19.24c5o3c61.5d4.8d6.3o24c5d4c16.3c19.33c58.1c3.4c6.6c6.3o25c6d3c17.1c19.11c1o12c5d5c57.1o15.2c9.3o26c5d1c2o17.2c16.21c11d5c12.1c70.3o26c5d2c1o16.3c14.19c15d6c77.1o4.1c2d27c5d2c16.4c12.10c25d6c41.6c26.2c1o6.1c2d16c1o7c1l3c4d2c16.13c1.9c1o26d7c43.8c20.2c3o6.3d15c3o6c2l2c4d2c15.23c25d10c45.3c22.1c5o6.3d15c4o5c3l2o4d1c15.21c23d3o10c72.3o8.2d16c3o6c4l1o4d1l15.18c17d5c8o8c84.2d16c4o5c6l4d14.18c13d1o10c3o2c3o6c84.3d16c4o5c6l4d14.16c13d3o10c2o8c4o84.3d16c2o7c7l3d13.14c13d1c3o20c6o2.1c81.3d17c4o4c7l3d11.15c13d2c3o18c6o4c81.3d6c1o11c3o5c8l2d9.16c10d6c3o16c7o4c3o79.3d6c1o11c2o6c8l2d8.15c11d7c3o19c5o4c3o78.3d35l1d7.6c1l7c11d1l8c4o21c5o5c1l31.2c42.1c3d36l6.14l10d12l1c2o12c5l3c6l1c1o1c9l23.1l5c40.1c2d37l6.11l11d58l18.9l39.3c37l5.10l11d61l16.10l38.4c37l5.8l11d64l14.16l33.4c37l5.6l10d67l14.17l32.4c37l4.6l10d68l14.18l1.2l16.1l10.5c37l4.3l11d71l14.24l10.6l7.5c37l4.1l12d76l10.26l6.9l1.4l6c37l4.1l10d80l8.29l2.58l3.2l7d85l5.90l4.1l5d88l4.90l4.2l1d185l4.188l4.188l3.189l","senaryolar":{"normal":{"ad":"Normal","yil":2026,"takimlar":[],"uluslar":[{"ad":"Rusya","renk":"#2f9e44","takim":-1,"baskent":4960},{"ad":"Almanya","renk":"#5c677d","takim":-1,"baskent":7760},{"ad":"Sırbistan","renk":"#e8e87d","takim":-1,"baskent":14504},{"ad":"Türkiye","renk":"#e63946","takim":-1,"baskent":18769},{"ad":"Polonya","renk":"#e87de8","takim":-1,"baskent":7977},{"ad":"Ukrayna","renk":"#51d6d6","takim":-1,"baskent":9545},{"ad":"Avusturya","renk":"#e8a17d","takim":-1,"baskent":11418},{"ad":"Macaristan","renk":"#3939ac","takim":-1,"baskent":12003},{"ad":"Fransa","renk":"#3b6fd8","takim":-1,"baskent":10796},{"ad":"Hırvatistan","renk":"#d651aa","takim":-1,"baskent":13529},{"ad":"Ürdün","renk":"#99ac39","takim":-1,"baskent":25499},{"ad":"Belarus","renk":"#ac3973","takim":-1,"baskent":6655},{"ad":"Slovakya","renk":"#68d651","takim":-1,"baskent":11613},{"ad":"Romanya","renk":"#ac6039","takim":-1,"baskent":14714},{"ad":"İtalya","renk":"#4cb5ae","takim":-1,"baskent":16973},{"ad":"Bulgaristan","renk":"#8f7de8","takim":-1,"baskent":16241},{"ad":"Karadağ","renk":"#7db3e8","takim":-1,"baskent":16420},{"ad":"Kuzey Makedonya","renk":"#7de8b3","takim":-1,"baskent":16811},{"ad":"Azerbaycan","renk":"#a1e87d","takim":-1,"baskent":-1},{"ad":"Suriye","renk":"#8639ac","takim":-1,"baskent":24156},{"ad":"Irak","renk":"#7de8e8","takim":-1,"baskent":24375},{"ad":"İsrail","renk":"#39ac73","takim":-1,"baskent":25688},{"ad":"Letonya","renk":"#d6c051","takim":-1,"baskent":3956},{"ad":"Litvanya","renk":"#6851d6","takim":-1,"baskent":5880},{"ad":"Belçika","renk":"#d67e51","takim":-1,"baskent":9074},{"ad":"Çekya","renk":"#9451d6","takim":-1,"baskent":9876},{"ad":"İsviçre","renk":"#60ac39","takim":-1,"baskent":12541},{"ad":"Slovenya","renk":"#94d651","takim":-1,"baskent":13332},{"ad":"Gürcistan","renk":"#3986ac","takim":-1,"baskent":17272},{"ad":"Kosova","renk":"#e87db3","takim":-1,"baskent":16234},{"ad":"Arnavutluk","renk":"#d65168","takim":-1,"baskent":17382},{"ad":"Yunanistan","renk":"#d651d6","takim":-1,"baskent":20274},{"ad":"Ermenistan","renk":"#51d694","takim":-1,"baskent":18423},{"ad":"İran","renk":"#5194d6","takim":-1,"baskent":-1},{"ad":"Lüksemburg","renk":"#ac3939","takim":-1,"baskent":10232},{"ad":"Bosna-Hersek","renk":"#ac8639","takim":-1,"baskent":15265},{"ad":"İspanya","renk":"#d4a373","takim":-1,"baskent":18072},{"ad":"Cezayir","renk":"#3960ac","takim":-1,"baskent":21358},{"ad":"Libya","renk":"#ac39ac","takim":-1,"baskent":24848},{"ad":"Mısır","renk":"#e87d7d","takim":-1,"baskent":27211},{"ad":"İsveç","renk":"#6039ac","takim":-1,"baskent":1824},{"ad":"Estonya","renk":"#7de87d","takim":-1,"baskent":1846},{"ad":"Danimarka","renk":"#b37de8","takim":-1,"baskent":5069},{"ad":"Hollanda","renk":"#e8c47d","takim":-1,"baskent":7924},{"ad":"Moldova","renk":"#c4e87d","takim":-1,"baskent":12611},{"ad":"Tunus","renk":"#51d668","takim":-1,"baskent":21382},{"ad":"Fas","renk":"#39ac99","takim":-1,"baskent":23630},{"ad":"Lübnan","renk":"#c0d651","takim":-1,"baskent":23962},{"ad":"Filistin","renk":"#7d8fe8","takim":-1,"baskent":25689},{"ad":"Suudi Arabistan","renk":"#5168d6","takim":-1,"baskent":-1},{"ad":"Norveç","renk":"#d65151","takim":-1,"baskent":1415},{"ad":"Finlandiya","renk":"#51d651","takim":-1,"baskent":1078},{"ad":"Birleşik Krallık","renk":"#c9184a","takim":-1,"baskent":8483},{"ad":"İrlanda","renk":"#5151d6","takim":-1,"baskent":6927},{"ad":"Portekiz","renk":"#d66851","takim":-1,"baskent":19590},{"ad":"KKTC","renk":"#d69451","takim":-1,"baskent":22802},{"ad":"Kıbrıs","renk":"#d6d651","takim":-1,"baskent":22994},{"ad":"Malta","renk":"#d6aa51","takim":-1,"baskent":-1}],"sahip":"53.261513.2758a52.271513.2560a53.241713.2461a33.119.251613.2263a31.221.241812.203.61a31.220.25203.26.1310.60a32.121.242112.11.518.56a53.232332.61a54.212323.35.63a53.181.32318.1462a27.128.151.32217.1563a25.228.135.112114.22.1464a55.126.2120.1365a15.14.629.117.1917.42.1265a14.23.731.89.1817.34.1165a13.24.534.511.1817.17.21w864a13.14.651.176.217.5w664a12.12.11.1340.15.165.210.3w5.6w465a14.21.1339.34.155.39.5w4.11w64a16.11.1235.66.141.14.19.6w4.11w64a17.1235.21.46.1416.21w64a16.1236.77.1414.23w63a16.1235.97.1314.23w63a16.11.1035.96.1216.2w8x1w2x11w62a18.81.135.85.2721.16x7w2l61a15.21.11.1033.74.11.21.522.17x5w6l1a2l55a17.31.1032.61.21.51.522.18x14l54a17.13.1034.71.42.423.18x15l53a9.434.1233.31.32.38.120.2a16x15l53a8.452.1332.1b52.21.226.9a10x17l53a8.373.13.733.4b4.317.5e4.10a10x17l53a9.186.1032.4b3.1b4.1b1.2b9.7e3.1e9a10x18l53a3.73143.13.1030.8b4.5b7.24e8x19l52a3.13110.930.7b2.8b2.29e5x22l51a4.1210.1029.18b1.30e28l50a3.1310.1123.3b1.20b31e29l48a3.135.14.1118.41.24b31e30l47a6.115.1616.624b31e25l2a1l49a5.124.161.311.823b33e24l52a5.117.1910.824b32e25l51a4.127.199.826b29e27l51a2.137.209.925b28e28l3a1f1a3f43a3.89.219.926b30e24l3f1a6f43a2.89.228.71b127b30e2l7f14l12f42a4.415.169.928b29e1l12f11l11f43a25.11.147.32y429b29e22f1l12f42a22.194.10y229b29e37f40a21.192.3i10y128b1z1b1z29e37f39a21.128.6i9y26b7z27e38f38a20.516.7i9y23b10z26e38f38a18.32.117.9i7y20b14z2e1z20e43f1a3f31a18.221.9i6y120b18z18e49f30a38.15i2y221b20z14e53f27a30.3i4.17i2y220b21z13e56f24a30.5i2.21i21b18z5m4e2m4e57f23a31.29i20b16z14m2e57f23a31.32i18b5z2g8z15m57f24a22.5i4.32i19b1g2z7g1z17m58f24a21.41i19b11g12m4h2m58f24a21.41i18b12g12m6h15f440f23a21.41i17b14g6m13h11f3n636f24a22.39i18b14g2h3m14h6n2f7n632f27a26.35i3b3{9b3g1b11g19h17n630f29a28.31i9{2g1b20g18h19n530f29a29.30i9{23g18h19n629f2a1.26a29.29i11{1g1{2g4o13g18h21n625f5.27a30.27i14{6o12g1|18h22n622f5.29a31.26i13{12o3g5|1j16h23n63f3.12f8.30a32.24i1{2i4{1o3{14o8|3j14h24n26f4.11f10.29a32.27i4{2o1{15o7|6j7h3c25n35f11.2a2f10.30a32.27i23o6|7j3h1j6c24n25f11.5a10.30a33.26i20o3.5|12j6c24n24f10.8a8.31a32.28i17o4.18j7c24n3f1n1f9.9a2.2a1.1a1.32a32.27i18o4.3j1.4j11j27j7c28n11.11a1.34a32.27i19o4.1j2.4j101j7c28n12.6a7.32a32.28i17o8.4j118c24n15.4a9.32a32.27i18o9.4j1011c21n15.3a12.29a33.28i4o3.11o9.3j1011c21n32.28a32.30i2o5.9o9.4j1010c2p11n3p5n34.26a32.29i2o7.10o8.4j99c5p7n7p2n36.25a9.1012.29i10.11o8.4j810c20p37.24a8.2219i2.8i12.11o9.3j51q12c19p38.3}20a6.2615i8.3i13.11o11.1j43q4c1~6c17p41.7}15a6.2813i25.11o11.1j26q1c3~5c17p43.7}13a7.292i27i20.1i2.1o2.10o13.25q5~3c18p44.8}2a1}8a7.355i18.3i5.10o14.1j3q25~3c17p46.13}5a7.4018.3i7.9o15.1q44~3r17p46.14}4a7.113818.3i8.10o14.1q31~7r14p1d2p18.1d26.14}4a7.2153218.3i9.13o11.38r12p5d15.9d21.16}1s1a7.92921.1i11.11o12.38r11p16d13.13d18.15}3s7.82935.11o11.38r3p35p17d10.15d17.6d7}1s3}2s7.72824.2o14.10o9.37r1314d2.20d11.9d2}44s1}1s7.72526.4o14.11o7.43r165d2.50d65s7.72524.6o15.12o4.6107.4d6.48d65s7.72426.5o17.10o5.5108.1d3.1d3.49d65s7.72426.5o17.6o2.3o4.462.46.58d74s7.72312.114.5o18.5o4.2o4.274.17.59d64s6.7239.217.5o19.3o11.2811.61d44s6.6248.416.5o20.3o10.1110.61d11s33s6.62410.117.5o20.4o10.1010.11.58d32s22s5.82328.4o21.4o11.81.18.21.58d33s12s5.8234.123.2o24.3o12.911.58d51s11s15.72552.3o12.11.109.58d96.62453.3o14.115.11.59d97.62252.1o1.2o13.13.21.65.160d97.62144.12o17.91.18.57d97.52243.10o20.62.12.16.157d97.52244.9o20.75.16.58d87.51949.7o21.41.113.57d87.51935.412.5o21.415.48d2t6u2d715.1519.35.51.261.111.3o21.517.40d6t9u715.1219.18912.1o24.315.2d1.7d3.10d1.3d1.2d1t2d3t4d7t10u715.619.24861.5d4.8d6.1d17t12u616.319.26758.13.4d6.6d6.2d16t13u617.119.27757.115.2d9.2d16t14u517.216.29812.170.18t16u316.314.31977.14.18t16u316.412.32941.626.36.18t16u316.131.34943.820.146.18t16u315.1534945.322.66.18t15u415.1534872.38.18t15u415.1632884.215t15u514.1731884.314t16u514.1730984.312t18u513.183092.181.212t19u511.20311081.310t22u49.22311279.210t24u38.233211178.11v8t2k24u37.243310331.242.3v7t3k25u26.263210923.640.3v6t4k26u16.2731111118.939.2v2k3t7k26u5.273391316.1038.1v212k26u5.223961614.1633.1v212k224u5.214141714.1732.2v19k821u4.204331814.1711.216.110.2v26k1220u4.204331914.16810.67.2v11v5k1518u4.204332310.16106.91.54v6k1517u4.20433258.16132.163v8k1516u3.19462275.17313v8k1615u4.16481294.17322v9k1614u4.164850332v8k1813u4.154851332v8k1912u4.135151336k2311u3.125351335k2510u","serbest":true},"ww1":{"ad":"1. Dünya Savaşı","yil":1914,"takimlar":["İtilaf","İttifak"],"uluslar":[{"ad":"Fransa","renk":"#3b6fd8","takim":0,"baskent":10796},{"ad":"İngiltere","renk":"#e63946","takim":0,"baskent":8483},{"ad":"Rusya","renk":"#2f9e44","takim":0,"baskent":4960},{"ad":"İtalya","renk":"#4cb5ae","takim":0,"baskent":16973},{"ad":"Sırbistan","renk":"#9c6644","takim":0,"baskent":14504},{"ad":"Romanya","renk":"#e9c46a","takim":0,"baskent":14714},{"ad":"Yunanistan","renk":"#6fa8dc","takim":0,"baskent":20274},{"ad":"Belçika","renk":"#f4a261","takim":0,"baskent":9074},{"ad":"Portekiz","renk":"#8d6e63","takim":0,"baskent":19590},{"ad":"Almanya","renk":"#5c677d","takim":1,"baskent":7760},{"ad":"Avusturya-Macaristan","renk":"#f2c14e","takim":1,"baskent":11418},{"ad":"Osmanlı","renk":"#a4243b","takim":1,"baskent":17796},{"ad":"Bulgaristan","renk":"#7a8b3c","takim":1,"baskent":16241},{"ad":"İspanya","renk":"#d4a373","takim":-1,"baskent":18072},{"ad":"İsveç","renk":"#7b9acc","takim":-1,"baskent":1824},{"ad":"Norveç","renk":"#a0c4ff","takim":-1,"baskent":1415},{"ad":"Danimarka","renk":"#cdb4db","takim":-1,"baskent":5069},{"ad":"Hollanda","renk":"#ff9f1c","takim":-1,"baskent":7924},{"ad":"İsviçre","renk":"#d9d9d9","takim":-1,"baskent":12541},{"ad":"Arnavutluk","renk":"#b08968","takim":-1,"baskent":17382},{"ad":"İran","renk":"#a7c957","takim":-1,"baskent":-1},{"ad":"Necd","renk":"#e6ccb2","takim":-1,"baskent":-1}],"sahip":"53.26p15o13.85c52.27p15o13.85c53.24p17o13.85c33.1b19.25p16o13.85c31.2b21.24p18o12.20c3.61c31.2b20.25p20o3.2c6.13c10.60c32.1b21.24p21o12.1c1.5c18.56c53.23p23o32.61c54.21p23o23.3c5.63c53.18p1.3p23o18.76c27.1b28.15p1.3p22o17.78c25.2b28.13p5.1o1p21o14.2c2.78c55.12p6.21o20.78c15.1b4.6b29.11p7.19o17.4c2.77c14.2b3.7b31.8p9.18o17.3c4.76c13.2b4.5b34.5p11.18o17.1c7.75c13.1b4.6b51.17o6.2o17.75c12.1b2.1b1.13b40.1q5.16o5.2o10.3c5.75c14.2b1.13b39.3q4.15o5.3o9.5c4.75c16.1b1.12b35.6q6.14o1.1o4.1o9.6c4.75c17.12b35.2q1.4q6.14o16.85c16.12b36.7q7.14o14.86c16.12b35.9q7.13o14.86c16.1b1.10b35.9q6.12o16.86c18.8b1.1b35.8q5.2q7o21.86c15.2b1.1b1.10b33.7q4.1q1.2q1.5o22.86c17.3b1.10b32.6q1.2q1.5q1.5o22.86c17.1b3.10b34.7q1.4q2.4o23.86c9.7b4.12b33.3q1.3q2.3q8.1q20.86c8.9b2.13b32.1j5q2.2q1.2q26.89c8.10b3.1b3.7b33.4j4.3q17.5j4.90c9.9b6.10b32.4j3.1j4.1j1.2j9.7j3.1j90c3.15b3.1b3.10b30.8j4.5j7.23j80c3.14b10.9b30.7j2.8j2.27j80c4.12b10.10b29.18j1.28j80c3.13b10.11b23.3j1.48j80c3.13b5.1b4.11b18.4r1.52j80c6.11b5.16b16.6r38j94c5.12b4.16b1.3b11.8r38j94c5.11b7.19b10.8r38j94c4.12b7.19b9.8r39j94c2.13b7.20b9.9r38j94c3.8b9.21b9.9r39j94c2.8b9.22b8.7r1j1r40j94c4.4b15.16b9.9r41j94c25.1b1.14b7.3r2h4r41j94c22.19b4.10h2r41j94c21.19b2.3a10h1r28j1k1j1k11j94c21.12b8.6a9h26j7k9j94c20.5b16.7a9h23j10k8j18c7k69c18.3b2.1b17.9a7h20j14k2j1k4j1c24k69c18.2b21.9a6h21j18k3j1c24k69c38.15a2h23j20k1c24k69c30.3a4.17a2h22j45k69c30.5a2.19a23j44k69c31.25a24j43k69c31.25a25j42k69c22.5a4.25a26j41k69c21.35a25j42k69c21.35a24j43k69c21.35a23j44k3f66c22.34a23j42k6f65c26.30a8j3s9j3k1j41k6f65c28.31a9s2k1j50k7f64c29.30a9s53k7f37c1.26c29.29a11s1k1s50k8f31c5.27c30.27a14s50k9f28c5.29c31.26a13s1d7k1d42k9f9c3.12c8.30c32.24a1s2a4s1d3s4d7k1d42k9f8c4.11c10.29c32.27a4s2d1s5d7k1d22k3e17k8f8c11.4c10.30c32.27a12d7k1d20k6e16k8f7c11.5c10.30c33.26a20d3.17k6e16k8f6c10.8c8.31c32.28a17d4.18k7e24f3c1f1c9.9c2.2c1.1c1.32c32.27a18d4.3k1.15k7e28f11.11c1.34c32.27a19d4.1k2.15k7e28f12.6c7.32c32.28a17d8.15k8e24f15.4c9.32c32.27a18d9.14k11e21f15.3c12.29c33.28a4d3.11d9.13k11e21f32.28c32.30a2d5.9d9.14k10e2m11f3m5f34.26c32.29a2d7.10d8.13k9e5m7f7m2f36.25c9.10n12.29a10.11d8.12k10e20m37.24c8.22n19a2.8a12.11d9.8k13e19m38.23c6.26n15a8.3a13.11d11.5k14e17m41.22c6.28n13a25.11d11.3k15e17m43.20c7.29n2a2n7a20.1a2.1d2.10d13.2k13e18m44.19c7.34n6a18.3a5.10d14.1k3e2t8e17m46.18c7.40n18.3a7.9d15.1e4t7e17m46.18c7.1n1i38n18.3a8.10d14.1e3t8e14m1l2m18.1l26.18c7.2i1n5i32n18.3a9.13d11.3t8e12m5l15.9l21.18c7.9i29n21.1a11.11d12.3t8e11m1g6l13.13l18.18c7.8i29n35.11d11.3t8e3m3g5m1g7l10.15l17.6l13c7.7i28n24.2d14.10d9.3t7e13g14l2.20l11.9l12c7.7i25n26.4d14.11d7.4t3e16g5l2.50l11c7.7i25n24.6d15.12d4.6t10g7.4l6.48l11c7.7i24n26.5d17.10d5.5t10g8.1l3.1l3.49l11c7.7i24n26.5d17.6d2.3d4.4t6g2.4g6.58l11c7.7i23n12.1n14.5d18.5d4.2d4.2t7g4.1g7.59l10c6.7i23n9.2n17.5d19.3d11.2t8g11.61l8c6.6i24n8.4n16.5d20.3d10.11g10.61l1u7c6.6i24n10.1n17.5d20.4d10.10g10.1g1.58l3u6c5.8i23n28.4d21.4d11.8g1.1g8.2g1.58l3u6c5.8i23n4.1n23.2d24.3d12.9g11.58l5u3c1u5.7i25n52.3d12.1g1.10g9.58l9u6.6i24n53.3d14.11g5.1g1.59l9u7.6i22n52.1d1.2d13.1g3.2g1.6g5.1g60l9u7.6i21n44.12d17.9g1.1g8.57l9u7.5i22n43.10d20.6g2.1g2.1g6.1g57l9u7.5i22n44.9d20.7g5.1g6.58l8u7.5i19n49.7d21.4g1.1g13.57l8u7.5i19n35.4a12.5d21.4g15.58l7u15.15n19.3a5.5a1.8a1.1a11.3d21.5g17.55l7u15.12n19.27a12.1d24.3g15.2l1.7l3.10l1.3l1.29l7u15.6n19.32a61.5l4.8l6.30l6u16.3n19.33a58.1g3.4l6.6l6.31l6u17.1n19.34a57.1g15.2l9.32l5u17.2n16.37a12.1b70.34l3u16.3n14.40a77.1b4.34l3u16.4n12.41a41.6g26.3b6.34l3u16.13n1.43a43.8g20.5b6.34l3u15.1a14n43a45.3g22.6b6.33l4u15.57a72.3b8.33l4u15.56a84.32l5u14.56a84.33l5u14.56a84.33l5u13.57a2.1a81.33l5u11.61a81.35l4u9.65a79.36l3u8.66a1d78.36l3u7.67a3d31.2d42.38l2u6.68a9d23.6d40.39l1u6.69a11d18.9d39.40l5.69a13d16.10d38.41l5.67a16d14.16d33.41l5.66a17d14.17d32.19l1v21l4.66a18d14.17d1b1.2b16.1b10.20l2v20l4.66a19d14.16d8b10.6b7.20l4v18l4.66a23d10.16d10b6.9b1.5b20l5v17l4.66a25d8.16d13b2.16b20l6v16l3.67a27d5.17d31b20l7v15l4.65a29d4.17d32b19l8v14l4.64a50d33b19l9v13l4.63a51d33b19l10v12l4.64a51d33b18l11v11l3.65a51d33b18l12v10l"},"ww2":{"ad":"2. Dünya Savaşı","yil":1939,"takimlar":["Müttefikler","Mihver"],"uluslar":[{"ad":"İngiltere","renk":"#e63946","takim":0,"baskent":8483},{"ad":"Fransa","renk":"#3b6fd8","takim":0,"baskent":10796},{"ad":"Polonya","renk":"#ef8fa0","takim":0,"baskent":7977},{"ad":"Sovyetler","renk":"#8d0801","takim":0,"baskent":4960},{"ad":"Yunanistan","renk":"#6fa8dc","takim":0,"baskent":20274},{"ad":"Almanya","renk":"#5c677d","takim":1,"baskent":7760},{"ad":"İtalya","renk":"#4cb5ae","takim":1,"baskent":16973},{"ad":"Macaristan","renk":"#f2c14e","takim":1,"baskent":12003},{"ad":"Romanya","renk":"#e9c46a","takim":1,"baskent":14714},{"ad":"Bulgaristan","renk":"#7a8b3c","takim":1,"baskent":16241},{"ad":"Slovakya","renk":"#9db4c0","takim":1,"baskent":11613},{"ad":"Türkiye","renk":"#f48c06","takim":-1,"baskent":18769},{"ad":"İspanya","renk":"#d4a373","takim":-1,"baskent":18072},{"ad":"Portekiz","renk":"#8d6e63","takim":-1,"baskent":19590},{"ad":"İsveç","renk":"#7b9acc","takim":-1,"baskent":1824},{"ad":"Norveç","renk":"#a0c4ff","takim":-1,"baskent":1415},{"ad":"Finlandiya","renk":"#b8e0d2","takim":-1,"baskent":1078},{"ad":"Danimarka","renk":"#cdb4db","takim":-1,"baskent":5069},{"ad":"Hollanda","renk":"#ff9f1c","takim":-1,"baskent":7924},{"ad":"Belçika","renk":"#f4a261","takim":-1,"baskent":9074},{"ad":"İsviçre","renk":"#d9d9d9","takim":-1,"baskent":12541},{"ad":"İrlanda","renk":"#80b918","takim":-1,"baskent":6927},{"ad":"Yugoslavya","renk":"#9c6644","takim":-1,"baskent":14504},{"ad":"Baltık Devletleri","renk":"#b5838d","takim":-1,"baskent":3956},{"ad":"İran","renk":"#a7c957","takim":-1,"baskent":-1},{"ad":"Suudi Arabistan","renk":"#e6ccb2","takim":-1,"baskent":-1}],"sahip":"53.26p15o13.27q58d52.27p15o13.25q60d53.24p17o13.24q61d33.1a19.25p16o13.22q63d31.2a21.24p18o12.20q3.61d31.2a20.25p20o3.2q6.13q10.60d32.1a21.24p21o12.1q1.5q18.56d53.23p23o32.61d54.21p23o23.3x5.63d53.18p1.3p23o18.14x62d27.1a28.15p1.3p22o17.15x63d25.2a28.13p5.1o1p21o14.2x2.14x64d55.12p6.21o20.13x65d15.1a4.6a29.11p7.19o17.4x2.12x65d14.2a3.7a31.8p9.18o17.3x4.11x65d13.2a4.5a34.5p11.18o17.1x7.11x64d13.1a4.6a51.17o6.2o17.11x64d12.1a2.1a1.13a40.1r5.16o5.2o10.3x5.10x65d14.2a1.13a39.3r4.15o5.3o9.5x4.11x64d16.1a1.12a35.6r6.14o1.1o4.1o9.6x4.11x64d17.12a35.2r1.4r6.14o16.21x64d16.12a36.7r7.14o14.23x63d16.12a35.9r7.13o14.23x63d16.1a1.10a35.9r6.12o16.24x62d18.8a1.1a35.8r5.2r7o21.23x63d15.2a1.1a1.10a33.7r4.1r1.2r1.5o22.22x64d17.3a1.10a32.6r1.2r1.5r1.5o22.18x2c66d17.1a3.10a34.7r1.4r2.4o23.18x2c66d9.4v3a4.12a33.3r1.3r2.3r8.1r20.2d11x7c66d8.4v5a2.13a32.1f5r2.2r1.2r26.9d7x7c66d8.3v7a3.1a3.7a33.4f4.3r17.5c4.10d7x7c66d9.1v8a6.10a32.4f3.1f4.1f1.2f9.7c3.1c9d8x7c66d3.7v3a1v4a3.1a3.10a30.8f4.5f7.24c6x7c66d3.13v1a10.9a30.7f2.8f2.29c5x7c66d4.12v10.10a29.18f1.42c66d3.13v10.11a23.3f1.20f42c66d3.13v5.1a4.11a18.4s1.24f42c66d6.11v5.16a16.6s24f42c66d5.12v4.16a1.3a11.8s23f43c66d5.11v7.19a10.8s24f42c66d4.12v7.19a9.8s26f41c66d2.13v7.20a9.9s25f41c66d3.8v9.21a9.9s26f41c66d2.8v9.22a8.7s1f1s27f32c7d2c66d4.4v15.16a9.9s28f39c68d25.1a1.14a7.3s2t4s29f38c68d22.19a4.10t2s29f38c68d21.19a2.3b10t1s31f37c68d21.12a8.6b9t33f35c68d20.5a16.7b9t33f34c68d18.3a2.1a17.9b7t34f2c1f30c68d18.2a21.9b7t38f29c68d38.15b4t41f26c68d30.3b4.17b4t41f25c68d30.5b2.21b39f5k4c2k16c68d31.29b36f14k14c68d31.32b33f15k6h7c68d22.5b4.32b30f17k7h7c68d21.41b30f12k4h2k7h2c8i65d21.41b30f12k13h2c10i63d21.41b31f6k18h2d13i60d22.39b32f2h3k14h6i1d14i59d26.35b3f3u24f19h23i59d28.31b9u23f18h24i59d29.30b9u23f18h25i31d1.26d29.29b11u1f1u2f4g13f18h27i25d5.27d30.27b14u6g12f1w18h28i22d5.29d31.26b13u12g3f6w16h29i3d3.12d8.30d32.24b1u2b4u1g3u14g11w14h26i6d4.11d10.29d32.27b4u2g1u15g13w7h3w28i5d11.4d10.30d32.27b23g13w3h7w26i5d11.5d10.30d33.26b20g3.23w26i4d10.8d8.31d32.28b17g4.25w24i3d1i1d9.9d2.2d1.1d1.32d32.27b18g4.3w1.22w28i11.11d1.34d32.27b19g4.1w2.22w28i12.6d7.32d32.28b17g8.23w24i15.4d9.32d32.27b18g9.25w21i15.3d12.29d33.28b4g3.11g9.24w21i32.28d32.30b2g5.9g9.24w2j11i3j5i34.26d32.29b2g7.10g8.22w5j7i7j2i36.25d9.10m12.29b10.11g8.22w20j37.24d8.22m19b2.8b12.11g9.21w19j38.23d6.26m15b8.3b13.11g11.19w17j41.22d6.28m13b25.11g11.18w17j43.20d7.29m2b2m7b20.1b2.1g2.10g13.15w18j44.19d7.34m6b18.3b5.10g14.4w2g8w17j46.18d7.40m18.3b7.9g15.1w4g7w17j46.18d7.1m1n38m18.3b8.10g14.1w3g8w14j1l2j18.1l26.18d7.2n1m5n32m18.3b9.13g11.3g8w12j5l15.9l21.18d7.9n29m21.1b11.11g12.3g8w11j1e6l13.13l18.18d7.8n29m35.11g11.3g8w3j3e5j1e7l10.15l17.6l13d7.7n28m24.2g14.10g9.3g7w13e14l2.20l11.9l12d7.7n25m26.4g14.11g7.4g3w16e5l2.50l11d7.7n25m24.6g15.12g4.6g10e7.4l6.48l11d7.7n24m26.5g17.10g5.5g10e8.1l3.1l3.49l11d7.7n24m26.5g17.6g2.3g4.4g6e2.4e6.58l11d7.7n23m12.1m14.5g18.5g4.2g4.2g7e4.1e7.59l10d6.7n23m9.2m17.5g19.3g11.2g8e11.61l8d6.6n24m8.4m16.5g20.3g10.11e10.61l1y7d6.6n24m10.1m17.5g20.4g10.10e10.1e1.58l3y6d5.8n23m28.4g21.4g11.8e1.1e8.2e1.58l3y6d5.8n23m4.1m23.2g24.3g12.9e11.58l5y3d1y5.7n25m52.3g12.1e1.10e9.58l9y6.6n24m53.3g14.11e5.1e1.59l9y7.6n22m52.1g1.2g13.1e3.2e1.6e5.1e60l9y7.6n21m44.12g17.9e1.1e8.57l9y7.5n22m43.10g20.6e2.1e2.1e6.1e57l9y7.5n22m44.9g20.7e5.1e6.58l8y7.5n19m49.7g21.4e1.1e13.57l8y7.5n19m35.4b12.5g21.4e15.48l2b6a2l7y15.15m19.3b5.5b1.8b1.1b11.3g21.5e17.40l6b9a7y15.12m19.27b12.1g24.3e15.2l1.7l3.10l1.3l1.2l1b2l3b4l7b10a7y15.6m19.32b61.5l4.8l6.1l17b12a6y16.3m19.33b58.1e3.4l6.6l6.2l16b13a6y17.1m19.34b57.1e15.2l9.2l16b14a5y17.2m16.37b12.1a70.18b16a3y16.3m14.40b77.1a4.18b16a3y16.4m12.41b41.6e26.3a6.18b16a3y16.13m1.43b43.8e20.5a6.18b16a3y15.1b14m43b45.3e22.6a6.18b15a4y15.57b72.3a8.18b15a4y15.56b84.17b15a5y14.56b84.17b16a5y14.56b84.15b18a5y13.57b2.1b81.14b19a5y11.61b81.13b22a4y9.65b79.12b24a3y8.66b1g78.1b1a8b26a3y7.67b3g31.2g42.3a7b28a2y6.68b9g23.6g40.3a6b30a1y6.69b11g18.9g39.4a3b33a5.69b13g16.10g38.41a5.67b16g14.16g33.15a2z24a5.66b17g14.17g32.12a8z21a4.66b18g14.17g1a1.2a16.1a10.10a12z20a4.66b19g14.16g8a10.6a7.9a15z18a4.66b23g10.16g10a6.9a1.15a15z17a4.66b25g8.16g13a2.27a15z16a3.67b27g5.17g42a16z15a4.65b29g4.17g43a16z14a4.64b50g43a18z13a4.63b51g43a19z12a4.64b51g39a23z11a3.65b51g38a25z10a"}}}/*HARITA*/;
+
+// ================================================================ Ayarlar
+const TICK = 0.1;                       // simülasyon adımı (sn)
+const BEDEL = { c: 1, o: 1.5, d: 2.5, l: 1.8 };   // arazi bedeli (çayır, orman, dağ, çöl)
+const KAZAN_SERBEST = 0.5;              // Normal: karanın %50'si
+const KAZAN_ITTIFAK = 0.7;              // savaş: ittifakın %70'i
+const DIFFS = {
+  kolay: { ad: "Kolay", buyume: 0.8, oran: 0.28, sure: 4.2, saldirgan: 0.4 },
+  normal: { ad: "Normal", buyume: 1.0, oran: 0.38, sure: 3.2, saldirgan: 0.55 },
+  zor: { ad: "Zor", buyume: 1.15, oran: 0.5, sure: 2.4, saldirgan: 0.75 },
+};
+const SENARYOLAR = [
+  { id: "normal", ad: "Normal", ikon: "🌍", alt: "Günümüz ülkeleri", sehir: "🏙️ Şehir", kale: "🏰 Kale", hiz: 1 },
+  { id: "ww1", ad: "1. Dünya Savaşı", ikon: "🪖", alt: "1914 · İtilaf ve İttifak", sehir: "🏙️ Şehir", kale: "🪵 Siper", hiz: 0.9 },
+  { id: "ww2", ad: "2. Dünya Savaşı", ikon: "✈️", alt: "1939 · Müttefikler ve Mihver", sehir: "🏭 Fabrika", kale: "🛡️ Bunker", hiz: 1.35 },
+];
+const SEN = Object.fromEntries(SENARYOLAR.map(s => [s.id, s]));
+// Ordu kalitesi (savaş senaryoları): kaliteli ordu daha ucuz saldırır, daha zor alınır. Listede olmayan 1.
+const KALITE = {
+  ww1: { "Almanya": 1.6, "Avusturya-Macaristan": 1.2, "Osmanlı": 1.15, "Bulgaristan": 1.1, "Rusya": 0.75, "Fransa": 1.05, "İngiltere": 1.15, "İtalya": 0.9 },
+  ww2: { "Almanya": 1.85, "İtalya": 1.0, "Macaristan": 1.1, "Romanya": 1.05, "Bulgaristan": 1.05, "Sovyetler": 0.8, "Fransa": 0.95, "Polonya": 0.9, "İngiltere": 1.15 },
+};
+const SEHIR_F = (n) => Math.round(120 * Math.pow(1.55, n));
+const KALE_F = (n) => Math.round(70 * Math.pow(1.35, n));
+
+// ================================================================ Kayıt
+const SAVE_KEY = "kupFetih";
+function freshSave() {
+  return { wins: 0, games: 0, bestPct: 0, conquered: 0, eliminated: 0, winsBy: { normal: 0, ww1: 0, ww2: 0 }, scenario: "normal", diff: "normal",
+    nation: {}, giftIds: [], helpSeen: false, muted: false };
+}
+let save = freshSave();
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+  if (s && typeof s === "object") save = { ...save, ...s, winsBy: { ...save.winsBy, ...(s.winsBy || {}) }, nation: { ...(s.nation || {}) },
+    giftIds: Array.isArray(s.giftIds) ? s.giftIds : [] };
+} catch (e) {}
+for (const k of ["wins", "games", "bestPct", "conquered", "eliminated"]) save[k] = Math.floor(Math.max(0, +save[k] || 0));
+if (!SEN[save.scenario]) save.scenario = "normal";
+if (!DIFFS[save.diff]) save.diff = "normal";
+save.helpSeen = !!save.helpSeen; save.muted = !!save.muted;
+let lastSave = 0;
+function persist(force) {
+  if (!force && performance.now() - lastSave < 4000) return;
+  lastSave = performance.now();
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
+  reportStats();
+}
+
+// ================================================================ Küp Evreni köprüsü
+const platform = { inside: window.parent !== window, profile: null };
+function reportStats() {
+  if (!platform.inside) return;
+  parent.postMessage({ type: "kup:stats", stats: { "🏆 Zafer": fmt(save.wins), "🎮 Oyun": fmt(save.games),
+    "🗺️ En geniş": "%" + save.bestPct, "⚔️ Yok edilen": fmt(save.eliminated) } }, "*");
+}
+addEventListener("message", e => {
+  if (!platform.inside || e.source !== parent) return;
+  const m = e.data || {};
+  if (m.type === "kup:profile") platform.profile = m;
+  else if (m.type === "kup:gift") receiveGifts(m.gifts);
+});
+if (platform.inside) parent.postMessage({ type: "kup:ready" }, "*");
+// Hediyeler: bu oyunda hediye edilecek eşya yok; gelen hediye onaylanır (atlandı olarak)
+function receiveGifts(gifts) {
+  const acks = [];
+  for (const g of Array.isArray(gifts) ? gifts : []) {
+    if (!g || !g.gid) continue;
+    if (!save.giftIds.includes(g.gid)) save.giftIds = [g.gid, ...save.giftIds].slice(0, 200);
+    acks.push({ type: "kup:giftAck", gid: g.gid, skipped: (g.items || []).map(it => String(it.key)) });
+  }
+  persist(true);
+  if (platform.inside) for (const a of acks) parent.postMessage(a, "*");
+}
+
+// ================================================================ Yardımcılar
+const $ = id => document.getElementById(id);
+const fmt = n => { n = Math.floor(n); return n >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + " Mn" : n >= 1e4 ? Math.round(n / 1e3) + " B" : n.toLocaleString("tr-TR"); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+function rleCoz(s) { const out = []; s.replace(/(\d+)(\D)/g, (_, n, c) => { for (let i = 0; i < +n; i++) out.push(c); }); return out; }
+function hex2rgb(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+let sonToast = "", sonToastZ = 0;
+function notify(t) {
+  if (t === sonToast && performance.now() - sonToastZ < 2500) return;   // aynı bildirim üst üste çıkmasın
+  sonToast = t; sonToastZ = performance.now();
+  const d = document.createElement("div"); d.className = "toast"; d.textContent = t; $("toasts").appendChild(d);
+  setTimeout(() => d.remove(), 2800);
+  while ($("toasts").children.length > 4) $("toasts").firstChild.remove();
+}
+
+// ================================================================ Ses (WebAudio ile sentezlenir)
+const A = { ctx: null };
+function initAudio() {
+  if (A.ctx) { if (A.ctx.state === "suspended") A.ctx.resume(); return; }
+  try { A.ctx = (c => { try { const g = c.createGain(), d = c.destination, oku = () => { let s = {}; try { s = JSON.parse(localStorage.getItem("kupSes") || "{}"); } catch (e) {} const v = (s.ana ?? 1) * (s.efekt ?? 1); g.gain.value = v >= 0 && v <= 1 ? v : 1; }; oku(); g.connect(d); Object.defineProperty(c, "destination", { get: () => g }); addEventListener("storage", e => { if (e.key === "kupSes") oku(); }); } catch (e) {} return c; })(new (window.AudioContext || window.webkitAudioContext)()); /* Küp Evreni ses ayarı (Profil → Ses) */ } catch (e) { return; }
+  A.master = A.ctx.createGain(); A.master.gain.value = save.muted ? 0 : 0.45; A.master.connect(A.ctx.destination);
+}
+function ton(f, sure, tip = "sine", hacim = 0.25, f2) {
+  if (!A.ctx || save.muted) return;
+  const t = A.ctx.currentTime, o = A.ctx.createOscillator(), g = A.ctx.createGain();
+  o.type = tip; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + sure);
+  g.gain.setValueAtTime(hacim, t); g.gain.exponentialRampToValueAtTime(0.001, t + sure);
+  o.connect(g); g.connect(A.master); o.start(t); o.stop(t + sure + 0.02);
+}
+const SFX = {
+  click: () => ton(660, 0.06, "square", 0.08),
+  saldir: () => { ton(220, 0.18, "sawtooth", 0.1, 140); ton(330, 0.12, "square", 0.05); },
+  insa: () => { ton(520, 0.08, "square", 0.1); setTimeout(() => ton(780, 0.1, "square", 0.1), 70); },
+  kotu: () => ton(160, 0.3, "triangle", 0.18, 90),
+  yok: () => { ton(392, 0.15, "triangle", 0.12); setTimeout(() => ton(523, 0.2, "triangle", 0.12), 120); },
+  zafer: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => ton(f, 0.3, "triangle", 0.18), i * 140)),
+  yenilgi: () => [392, 330, 262].forEach((f, i) => setTimeout(() => ton(f, 0.35, "triangle", 0.16), i * 180)),
+};
+
+// ================================================================ Harita
+const W = HARITA.W, H = HARITA.H, N = W * H;
+const arazi = rleCoz(HARITA.arazi);               // "." su, c çayır, o orman, d dağ, l çöl
+const KARA = new Uint8Array(N);
+let karaSay = 0;
+for (let i = 0; i < N; i++) if (arazi[i] !== ".") { KARA[i] = 1; karaSay++; }
+// Komşular: 4 yön + denizden çıkarma bağlantıları (dar boğazlar, adalar)
+const KOMSU = new Array(N);
+const DENIZ = new Array(N);
+(function komsulariKur() {
+  for (let i = 0; i < N; i++) {
+    if (!KARA[i]) continue;
+    const x = i % W, y = (i / W) | 0, k = [];
+    if (x > 0 && KARA[i - 1]) k.push(i - 1);
+    if (x < W - 1 && KARA[i + 1]) k.push(i + 1);
+    if (y > 0 && KARA[i - W]) k.push(i - W);
+    if (y < H - 1 && KARA[i + W]) k.push(i + W);
+    KOMSU[i] = k;
+    // Kıyı küpü: 4 karelik deniz üzerinden ulaşılan kıyılar (Manş, Cebelitarık, Ege adaları, Sicilya…)
+    const kiyi = (x > 0 && !KARA[i - 1]) || (x < W - 1 && !KARA[i + 1]) || (y > 0 && !KARA[i - W]) || (y < H - 1 && !KARA[i + W]);
+    if (!kiyi) continue;
+    const d = [];
+    const R = 4;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || Math.abs(dx) + Math.abs(dy) < 2 || dx * dx + dy * dy > R * R + 1) continue;
+      const j = ny * W + nx;
+      if (!KARA[j]) continue;
+      // Arada su olmalı (yoksa kara yoluyla zaten komşu): orta nokta deniz
+      const mx = Math.round(x + dx / 2), my = Math.round(y + dy / 2);
+      if (KARA[my * W + mx]) continue;
+      d.push(j);
+    }
+    if (d.length) DENIZ[i] = d;
+  }
+})();
+
+// ================================================================ Oyun durumu
+let G = null;          // aktif oyun
+let durum = "menu";    // menu | secim | oyun | bitti
+let hizKat = 1, duraklat = false;
+function senaryoyuKur(id) {
+  const s = HARITA.senaryolar[id];
+  const sahip = rleCoz(s.sahip);
+  const g = {
+    id, sen: SEN[id], serbest: !!s.serbest, takimlar: s.takimlar, t: 0, sahip: new Int16Array(N).fill(-1), cekirdek: new Int16Array(N).fill(-1), bina: new Uint8Array(N),
+    uluslar: s.uluslar.map((u, i) => ({ i, ad: u.ad, renk: u.renk, rgb: hex2rgb(u.renk), takim: s.serbest ? -2 : u.takim, canli: true,
+      asker: 0, altin: 0, alan: 0, dag: 0, sehir: 0, kale: 0, baskent: -1, oyuncu: false, kalite: (KALITE[id] || {})[u.ad] || 1, karar: Math.random() * 2, dusman: new Set(), seferler: [],
+      komsular: new Map(), sx: 0, sy: 0 })),
+    oyuncu: -1, diff: DIFFS[save.diff], kirli: true, takimKat: [1, 1], sonOlay: {}, elenen: 0, alinan: 0, baslangic: 0, bitti: false,
+  };
+  for (let i = 0; i < N; i++) if (KARA[i] && sahip[i] !== ".") g.sahip[i] = g.cekirdek[i] = sahip[i].charCodeAt(0) - 97;
+  for (let i = 0; i < N; i++) { const o = g.sahip[i]; if (o >= 0) { const u = g.uluslar[o]; u.alan++; if (arazi[i] === "d") u.dag++; u.sx += i % W; u.sy += (i / W) | 0; } }
+  // Başkent: gerçek başkent (haritada varsa), yoksa en iç küp; başlangıç askeri üst sınırın yarısı
+  G = g;
+  for (const u of g.uluslar) {
+    if (!u.alan) { u.canli = false; continue; }
+    const b = s.uluslar[u.i].baskent;
+    if (b >= 0 && g.sahip[b] === u.i) { u.baskent = b; g.bina[b] = 1; } else yeniBaskent(u);
+    u.asker = tavan(u) * 0.5; u.altin = 60;
+  }
+  komsulukHesapla(); ittifakDengesi();
+  return g;
+}
+function tavan(u) { return 60 + u.alan * 2.5 + u.sehir * 300 + 150; }
+// Botlar çok büyüyünce yavaşlar (tek bir botun haritayı hızla yutmasın); oyuncu etkilenmez
+function botFren(u) { return u.oyuncu ? 1 : 1 / (1 + Math.max(0, u.alan / karaSay - 0.07) * 7); }
+function buyume(u) {
+  const t = tavan(u);
+  let b = (t * 0.0095 * (1 - u.asker / t) + 0.4) * (u.oyuncu ? 1 : G.diff.buyume * botFren(u)) * tk(u);
+  return Math.max(0, b);
+}
+function gelir(u) { return 0.6 + u.alan * 0.012 + u.dag * 0.01 + u.sehir * 0.4; }
+// İttifak dengesi (savaş senaryoları): toprağı az kalan ittifak daha hızlı çoğalır ve daha etkili savaşır
+function tk(u) { return u.takim >= 0 ? G.takimKat[u.takim] : 1; }
+function ittifakDengesi() {
+  if (G.serbest) return;
+  const a = [0, 0];
+  for (const u of G.uluslar) if (u.canli && u.takim >= 0) a[u.takim] += u.alan;
+  for (const t of [0, 1]) G.takimKat[t] = a[t] ? clamp(Math.pow(Math.max(1, a[1 - t]) / a[t], 0.5), 0.85, 2.5) : 1;
+}
+// Dost mu: aynı ittifaktaki uluslar birbirine saldırmaz
+function dost(a, b) { return a === b || (!G.serbest && a.takim >= 0 && a.takim === b.takim); }
+function dusmanMi(a, b) { return !dost(a, b); }
+
+// Her ulusun komşuları ve ortak sınır uzunluğu (botların hedef seçimi için; 1,5 sn'de bir)
+function komsulukHesapla() {
+  for (const u of G.uluslar) u.komsular = new Map();
+  const S = G.sahip;
+  for (let i = 0; i < N; i++) {
+    const a = S[i]; if (a < 0) continue;
+    for (const j of KOMSU[i]) { const b = S[j]; if (b >= 0 && b !== a) { const m = G.uluslar[a].komsular; m.set(b, (m.get(b) || 0) + 1); } }
+    if (DENIZ[i]) for (const j of DENIZ[i]) { const b = S[j]; if (b >= 0 && b !== a) { const m = G.uluslar[a].komsular; if (!m.has(b)) m.set(b, 0.3); } }
+  }
+}
+
+// ================================================================ Fetih (sefer)
+// Sefer: sahip ulus, hedef ulus, kalan güç, odak (tıklanan küp), cephe (alınabilecek küpler)
+let seferNo = 0;
+const isaret = new Int32Array(N);   // cephe listesine eklenen küpler (sefer numarasıyla)
+function komsuMu(i, s) {
+  for (const j of KOMSU[i]) if (G.sahip[j] === s) return 1;
+  if (DENIZ[i]) for (const j of DENIZ[i]) if (G.sahip[j] === s) return 2;
+  return 0;
+}
+function seferBaslat(u, hedef, guc, odak) {
+  if (guc < 1 || hedef === u.i) return false;
+  const v = G.uluslar[hedef];
+  if (!v || !v.canli || dost(u, v)) return false;
+  // Aynı hedefe süren sefer varsa güç eklenir
+  const eski = u.seferler.find(s => s.hedef === hedef);
+  if (eski) { eski.guc += guc; eski.odak = odak; u.asker -= guc; return true; }
+  const no = ++seferNo, cephe = [];
+  for (let i = 0; i < N; i++) if (G.sahip[i] === hedef && komsuMu(i, u.i)) { cephe.push(i); isaret[i] = no; }
+  if (!cephe.length) return false;
+  u.asker -= guc;
+  u.seferler.push({ hedef, guc, odak, cephe, no });
+  // Tarafsız ülkeye saldırılırsa saldırana düşman olur
+  if (v.takim === -1) v.dusman.add(u.i);
+  if (v.oyuncu && !u.oyuncu) olay("saldiri" + u.i, `⚠️ ${u.ad} sana saldırıyor!`, 12);
+  return true;
+}
+function kaleYakin(i, s) {
+  const x = i % W, y = (i / W) | 0;
+  for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H || dx * dx + dy * dy > 17) continue;
+    const j = ny * W + nx; if (G.bina[j] === 3 && G.sahip[j] === s) return true;
+  }
+  return false;
+}
+function bedel(i, u, v) {
+  let b = BEDEL[arazi[i]] || 1;
+  const yog = v.asker / Math.max(1, v.alan);
+  b *= 1.2 + Math.min(40, yog * 1.1);
+  const c = G.cekirdek[i];
+  if (c === v.i) b *= 1.5;          // anavatan direnci
+  else if (c === u.i) b *= 0.7;     // kendi eski toprağını geri almak kolay
+  if (G.bina[i] === 1) b *= 3;
+  if (kaleYakin(i, v.i)) b *= 2.5;
+  return b * (v.kalite * tk(v)) / (u.kalite * tk(u));
+}
+function kupuAl(i, u, v) {
+  G.sahip[i] = u.i; G.kirli = true;
+  v.alan--; u.alan++;
+  if (arazi[i] === "d") { v.dag--; u.dag++; }
+  const x = i % W, y = (i / W) | 0;
+  v.sx -= x; v.sy -= y; u.sx += x; u.sy += y;
+  if (u.oyuncu) G.alinan++;
+  const bina = G.bina[i];
+  if (bina === 2) { v.sehir--; u.sehir++; if (u.oyuncu) notify(`${G.sen.sehir.split(" ")[0]} ele geçirildi!`); }
+  if (bina === 3) { v.kale--; G.bina[i] = 0; }
+  if (bina === 1) {
+    G.bina[i] = 0; v.asker *= 0.8;
+    if (u.oyuncu) { notify(`👑 ${v.ad} başkenti düştü!`); SFX.yok(); }
+    else if (v.oyuncu) { notify(`💥 Başkentin düştü! Askerlerinin beşte biri dağıldı, başkent içerilere taşındı.`); SFX.kotu(); }
+    yeniBaskent(v);
+  }
+  if (v.alan <= 0) ulusYokOldu(v, u);
+}
+// Yeni başkent: sınırdan en uzak (en güvenli) küp; eşitlikte ağırlık merkezine yakın olan
+const uzaklik = new Int32Array(N), kuyruk = new Int32Array(N);
+function yeniBaskent(v) {
+  if (v.alan <= 0) { v.baskent = -1; return; }
+  let bas = 0, son = 0;
+  for (let i = 0; i < N; i++) {
+    uzaklik[i] = -1;
+    if (G.sahip[i] !== v.i) continue;
+    if (KOMSU[i].length < 4 || KOMSU[i].some(j => G.sahip[j] !== v.i)) { uzaklik[i] = 0; kuyruk[son++] = i; }
+  }
+  while (bas < son) {
+    const i = kuyruk[bas++];
+    for (const j of KOMSU[i]) if (G.sahip[j] === v.i && uzaklik[j] < 0) { uzaklik[j] = uzaklik[i] + 1; kuyruk[son++] = j; }
+  }
+  const cx = v.sx / v.alan, cy = v.sy / v.alan;
+  let en = -1, ep = -1e9;
+  for (let i = 0; i < N; i++) if (uzaklik[i] >= 0 && G.bina[i] !== 3) {
+    const p = uzaklik[i] * 10 - Math.hypot(i % W - cx, ((i / W) | 0) - cy) * 0.5;
+    if (p > ep) { ep = p; en = i; }
+  }
+  v.baskent = en;
+  if (en >= 0) { if (G.bina[en] === 2) v.sehir--; G.bina[en] = 1; }
+}
+function ulusYokOldu(v, u) {
+  v.canli = false; v.asker = 0; v.seferler = [];
+  if (u.oyuncu) { G.elenen++; notify(`🏳️ ${v.ad} yok oldu!`); SFX.yok(); }
+  else if (!v.oyuncu) olay("yok" + v.i, `🏳️ ${v.ad} haritadan silindi (${u.ad})`, 0);
+}
+function seferAdim(u, s, dt) {
+  const v = G.uluslar[s.hedef];
+  if (!v.canli || dost(u, v)) { u.asker += s.guc; return false; }
+  // Bu adımda alınacak küp sayısı: güce ve senaryoya (2. Dünya Savaşı hızlı) göre
+  let adim = clamp(0.6 + s.guc / 90, 0.6, 7) * G.sen.hiz * dt / TICK;
+  const ox = s.odak % W, oy = (s.odak / W) | 0;
+  while (adim > 0) {
+    // Cephe: en iyi adayı (odağa yakın, biraz rastgele) birkaç örnekten seç; geçersizleri ayıkla
+    let en = -1, ep = 1e9, ek = 0;
+    for (let k = 0; k < 14 && s.cephe.length; k++) {
+      const r = (Math.random() * s.cephe.length) | 0, i = s.cephe[r];
+      const yol = G.sahip[i] === s.hedef ? komsuMu(i, u.i) : 0;
+      if (!yol) {   // artık alınamaz: listeden çıkar (sondaki buraya taşınır; seçili aday sondaysa yeri değişir)
+        const son = s.cephe.length - 1;
+        s.cephe[r] = s.cephe[son]; s.cephe.pop();
+        if (en === son) en = r;
+        k--; continue;
+      }
+      const p = Math.hypot(i % W - ox, ((i / W) | 0) - oy) + Math.random() * 3 + (yol === 2 ? 6 : 0);
+      if (p < ep) { ep = p; en = r; ek = yol; }
+    }
+    if (en < 0) { u.asker += s.guc; return false; }
+    const i = s.cephe[en];
+    const b = bedel(i, u, v) * (ek === 2 ? 3 : 1);
+    if (s.guc < b) { u.asker += s.guc; return false; }
+    s.guc -= b; v.asker = Math.max(0, v.asker - b * 0.45);
+    s.cephe[en] = s.cephe[s.cephe.length - 1]; s.cephe.pop();
+    kupuAl(i, u, v);
+    if (!v.canli) { u.asker += s.guc; return false; }
+    for (const j of KOMSU[i]) if (G.sahip[j] === s.hedef && isaret[j] !== s.no) { isaret[j] = s.no; s.cephe.push(j); }
+    if (DENIZ[i]) for (const j of DENIZ[i]) if (G.sahip[j] === s.hedef && isaret[j] !== s.no) { isaret[j] = s.no; s.cephe.push(j); }
+    adim--;
+  }
+  return true;
+}
+
+// ================================================================ Binalar
+function binaFiyat(u, tur) { return tur === 2 ? SEHIR_F(u.sehir) : KALE_F(u.kale); }
+function binaKur(u, i, tur) {
+  if (i < 0 || G.sahip[i] !== u.i || G.bina[i] !== 0) return false;
+  const f = binaFiyat(u, tur);
+  if (u.altin < f) return false;
+  u.altin -= f; G.bina[i] = tur;
+  if (tur === 2) u.sehir++; else u.kale++;
+  return true;
+}
+
+// ================================================================ Botlar
+function botDusun(u) {
+  const d = G.diff;
+  u.karar = d.sure * (0.6 + Math.random() * 0.8);
+  // İnşa
+  if (u.altin >= binaFiyat(u, 2) && Math.random() < 0.6) {
+    const i = rastgeleKupum(u, true); if (i >= 0) binaKur(u, i, 2);
+  } else if (u.altin >= binaFiyat(u, 3) * 1.2 && u.kale < 1 + u.alan / 250 && Math.random() < 0.4) {
+    const i = rastgeleSinir(u); if (i >= 0) binaKur(u, i, 3);
+  }
+  // Saldırı
+  const t = tavan(u);
+  if (u.asker < t * (0.7 - d.saldirgan * 0.25) || u.seferler.length >= 2 || Math.random() > 0.35 + d.saldirgan * botFren(u) * 0.6) return;
+  const tarafsiz = !G.serbest && u.takim === -1;
+  let en = null, ep = -1e9;
+  for (const [k, sinir] of u.komsular) {
+    const v = G.uluslar[k];
+    if (!v.canli || dost(u, v)) continue;
+    if (tarafsiz && !v.dusman.has(u.i) && !u.dusman.has(v.i)) continue;   // tarafsız: sadece saldıranlara
+    let p = sinir * 0.5 + (u.asker / Math.max(1, u.alan)) / Math.max(0.5, v.asker / Math.max(1, v.alan)) * 10 + Math.random() * 8;
+    if (!G.serbest && v.takim === -1 && !u.dusman.has(v.i)) p -= 25 * (1.2 - d.saldirgan);    // tarafsızlara çekingen
+    if (!G.serbest && v.takim >= 0 && u.takim >= 0 && v.takim !== u.takim) p += 12;              // asıl düşman
+    if (v.oyuncu) p += 4 * d.saldirgan;
+    if (v.asker * v.kalite > u.asker * u.kalite * 2.5) p -= 30;   // kendinden çok güçlüye saldırma
+    if (p > ep) { ep = p; en = v; }
+  }
+  if (!en || ep < 0) return;
+  const oran = d.oran * (0.75 + Math.random() * 0.5);
+  seferBaslat(u, en.i, u.asker * oran, rastgeleCephe(u, en));
+}
+function rastgeleKupum(u, ic) {
+  for (let k = 0; k < 60; k++) {
+    const i = (Math.random() * N) | 0;
+    if (G.sahip[i] === u.i && G.bina[i] === 0 && (!ic || KOMSU[i].every(j => G.sahip[j] === u.i))) return i;
+  }
+  return -1;
+}
+function rastgeleSinir(u) {
+  for (let k = 0; k < 120; k++) {
+    const i = (Math.random() * N) | 0;
+    if (G.sahip[i] === u.i && G.bina[i] === 0 && KOMSU[i].some(j => G.sahip[j] >= 0 && G.sahip[j] !== u.i)) return i;
+  }
+  return -1;
+}
+function rastgeleCephe(u, v) {
+  // Hedefin bize komşu bir küpü (seferin yöneleceği yer)
+  for (let k = 0; k < 300; k++) { const i = (Math.random() * N) | 0; if (G.sahip[i] === v.i && komsuMu(i, u.i)) return i; }
+  return v.baskent >= 0 ? v.baskent : 0;
+}
+
+// ================================================================ Simülasyon
+let birikim = 0, komsuSay = 0;
+function olay(anahtar, metin, sure) {
+  if (G.sonOlay[anahtar] && G.t - G.sonOlay[anahtar] < sure) return;
+  G.sonOlay[anahtar] = G.t;
+  notify(metin);
+}
+function adim(dt) {
+  G.t += dt;
+  for (const u of G.uluslar) {
+    if (!u.canli) continue;
+    u.asker = Math.min(tavan(u) * 1.15, u.asker + buyume(u) * dt);
+    u.altin += gelir(u) * dt;
+    u.seferler = u.seferler.filter(s => seferAdim(u, s, dt));
+    if (!u.oyuncu) { u.karar -= dt; if (u.karar <= 0) botDusun(u); }
+  }
+  komsuSay += dt; if (komsuSay > 1.5) { komsuSay = 0; komsulukHesapla(); ittifakDengesi(); }
+  if (!G.bitti) sonuKontrol();
+}
+function sonuKontrol() {
+  const ben = G.uluslar[G.oyuncu];
+  if (!ben.canli) { oyunBitti(false); return; }
+  if (G.serbest) {
+    const canli = G.uluslar.filter(u => u.canli).length;
+    if (ben.alan / karaSay >= KAZAN_SERBEST || canli === 1) oyunBitti(true);
+  } else {
+    let biz = 0, karsiCanli = 0;
+    for (const u of G.uluslar) if (u.canli) {
+      if (u.takim === ben.takim && ben.takim >= 0) biz += u.alan;
+      else if (u.takim >= 0 && u.takim !== ben.takim) karsiCanli++;
+    }
+    if (ben.takim === -1) { if (ben.alan / karaSay >= KAZAN_SERBEST) oyunBitti(true); }
+    else if (biz / karaSay >= KAZAN_ITTIFAK || karsiCanli === 0) oyunBitti(true);
+  }
+}
+let sonKare = performance.now();
+function dongu(t) {
+  requestAnimationFrame(dongu);
+  const dt = Math.min(0.1, (t - sonKare) / 1000); sonKare = t;
+  if (G && durum === "oyun" && !duraklat && !G.bitti) {
+    birikim += dt * hizKat;
+    let n = 0;
+    while (birikim >= TICK && n < 12) { adim(TICK); birikim -= TICK; n++; }
+    if (n === 12) birikim = 0;
+  }
+  ciz();
+  arayuz();
+}
+window.step = sn => { for (let i = 0; i < Math.round(sn / TICK); i++) adim(TICK); ciz(); arayuz(true); };
+
+// ================================================================ Çizim
+const cv = $("harita"), ctx = cv.getContext("2d");
+const arka = new Image(), maske = new Image();
+let resimHazir = 0;
+arka.onload = maske.onload = () => { resimHazir++; G && (G.kirli = true); };
+arka.src = "harita.jpg"; maske.src = "kara.png";
+const RS = 8;                                // resimde küp başına piksel
+const ov = document.createElement("canvas"), ovx = ov.getContext("2d");   // ulus renkleri katmanı (küp başına 4 px)
+const OS = 4; ov.width = W * OS; ov.height = H * OS;
+const kucuk = document.createElement("canvas"), kx = kucuk.getContext("2d"); kucuk.width = W; kucuk.height = H;
+const kimg = kx.createImageData(W, H);
+const kam = { z: 6, x: 0, y: 0 };            // z: ekran pikseli / küp; x,y: ekranın sol üstündeki küp konumu
+let secili = -1;                             // seçim ekranında üstüne gelinen ulus
+function boyut() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  cv.style.width = innerWidth + "px"; cv.style.height = innerHeight + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  kamSinir();
+}
+function sigdir() {
+  kam.z = Math.min(innerWidth / W, innerHeight / H);
+  kam.x = (W - innerWidth / kam.z) / 2; kam.y = (H - innerHeight / kam.z) / 2;
+}
+function kamSinir() {
+  const zmin = Math.min(innerWidth / W, innerHeight / H) * 0.9;
+  kam.z = clamp(kam.z, zmin, 60);
+  const gw = innerWidth / kam.z, gh = innerHeight / kam.z;
+  kam.x = gw >= W ? (W - gw) / 2 : clamp(kam.x, -2, W - gw + 2);
+  kam.y = gh >= H ? (H - gh) / 2 : clamp(kam.y, -2, H - gh + 2);
+}
+function odakla(i, z) {
+  if (i < 0) return;
+  if (z) kam.z = z;
+  kam.x = i % W + 0.5 - innerWidth / kam.z / 2; kam.y = ((i / W) | 0) + 0.5 - innerHeight / kam.z / 2;
+  kamSinir();
+}
+function katmanCiz() {
+  // Ulus renkleri: küçük tuvale piksel piksel, sonra büyütülüp kara maskesiyle kesilir; sınırlar koyu çizgi
+  const d = kimg.data, S = G.sahip, U = G.uluslar;
+  for (let i = 0; i < N; i++) {
+    const o = S[i], p = i * 4;
+    if (o < 0) { d[p + 3] = 0; continue; }
+    const c = U[o].rgb, sec = durum === "secim" && o === secili, ben = o === G.oyuncu && durum !== "secim";
+    d[p] = c[0]; d[p + 1] = c[1]; d[p + 2] = c[2]; d[p + 3] = sec ? 215 : ben ? 165 : 140;
+  }
+  kx.putImageData(kimg, 0, 0);
+  ovx.globalCompositeOperation = "source-over";
+  ovx.clearRect(0, 0, ov.width, ov.height);
+  ovx.imageSmoothingEnabled = false;
+  ovx.drawImage(kucuk, 0, 0, ov.width, ov.height);
+  // Sınırlar
+  ovx.beginPath();
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, o = S[i];
+    if (x < W - 1 && S[i + 1] !== o && (o >= 0 || S[i + 1] >= 0) && KARA[i] && KARA[i + 1]) { ovx.moveTo((x + 1) * OS, y * OS); ovx.lineTo((x + 1) * OS, (y + 1) * OS); }
+    if (y < H - 1 && S[i + W] !== o && (o >= 0 || S[i + W] >= 0) && KARA[i] && KARA[i + W]) { ovx.moveTo(x * OS, (y + 1) * OS); ovx.lineTo((x + 1) * OS, (y + 1) * OS); }
+  }
+  ovx.strokeStyle = "rgba(20,24,32,0.55)"; ovx.lineWidth = 1; ovx.stroke();
+  if (maske.complete && maske.naturalWidth) {
+    ovx.globalCompositeOperation = "destination-in";
+    ovx.imageSmoothingEnabled = true;
+    ovx.drawImage(maske, 0, 0, ov.width, ov.height);
+    ovx.globalCompositeOperation = "source-over";
+  }
+  G.kirli = false;
+}
+let katmanZaman = 0;
+function ciz() {
+  const w = innerWidth, h = innerHeight;
+  ctx.fillStyle = "#163e6e"; ctx.fillRect(0, 0, w, h);
+  if (!G) return;
+  const z = kam.z, sx = -kam.x * z, sy = -kam.y * z;
+  ctx.imageSmoothingEnabled = true;
+  if (arka.complete && arka.naturalWidth) ctx.drawImage(arka, sx, sy, W * z, H * z);
+  const simdi = performance.now();
+  if (G.kirli && simdi - katmanZaman > 180) { katmanCiz(); katmanZaman = simdi; }
+  ctx.imageSmoothingEnabled = z < OS;
+  ctx.drawImage(ov, sx, sy, W * z, H * z);
+  // Binalar (yakınlaşınca) ve başkentler
+  const x0 = Math.max(0, Math.floor(kam.x)), y0 = Math.max(0, Math.floor(kam.y));
+  const x1 = Math.min(W - 1, Math.ceil(kam.x + w / z)), y1 = Math.min(H - 1, Math.ceil(kam.y + h / z));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const b = G.bina[y * W + x]; if (!b) continue;
+    const cx = sx + (x + 0.5) * z, cy = sy + (y + 0.5) * z;
+    if (b === 1) yildiz(cx, cy, Math.max(6, z * 0.9), G.uluslar[G.sahip[y * W + x]].renk);
+    else if (z >= 7) b === 2 ? sehirIkon(cx, cy, z * 0.8) : kaleIkon(cx, cy, z * 0.8);
+  }
+  // Ülke adları: büyükten küçüğe; başka bir adla çakışan ad yazılmaz (oyuncunun adı hep yazılır)
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const kutular = [];
+  const sirali = G.uluslar.filter(u => u.canli && u.alan >= 3).sort((a, b) => (b.i === G.oyuncu) - (a.i === G.oyuncu) || b.alan - a.alan);
+  for (const u of sirali) {
+    const boy = clamp(Math.sqrt(u.alan) * z * 0.32, 9, 30);
+    if (boy < 10 && u.alan < 60 && u.i !== G.oyuncu) continue;
+    // Ad başkentin hemen altına (dağınık topraklarda ağırlık merkezi denize düşebilir); başkent yoksa ağırlık merkezi
+    const b = u.baskent;
+    const cx = sx + ((b >= 0 ? b % W : u.sx / u.alan) + 0.5) * z, cy = sy + ((b >= 0 ? (b / W) | 0 : u.sy / u.alan) + 0.5) * z + (b >= 0 ? Math.max(7, z * 0.9) + boy * 0.55 : 0);
+    if (cx < -100 || cy < -30 || cx > w + 100 || cy > h + 30) continue;
+    ctx.font = `800 ${boy | 0}px Nunito, "Trebuchet MS", sans-serif`;
+    const gw = ctx.measureText(u.ad).width / 2 + 3, gh = boy * 0.55;
+    if (kutular.some(k => Math.abs(k[0] - cx) < k[2] + gw && Math.abs(k[1] - cy) < k[3] + gh)) continue;
+    kutular.push([cx, cy, gw, gh]);
+    ctx.lineWidth = Math.max(2.5, boy / 5); ctx.strokeStyle = "rgba(10,14,22,0.75)"; ctx.strokeText(u.ad, cx, cy);
+    ctx.fillStyle = u.i === G.oyuncu ? "#ffd23f" : "#fff"; ctx.fillText(u.ad, cx, cy);
+  }
+  // Seferler: hedef odağında dönen halka
+  if (durum === "oyun") {
+    const ben = G.uluslar[G.oyuncu];
+    for (const s of ben.seferler) {
+      const cx = sx + (s.odak % W + 0.5) * z, cy = sy + (((s.odak / W) | 0) + 0.5) * z, r = Math.max(8, z * 1.2);
+      ctx.strokeStyle = "rgba(255,210,63,0.9)"; ctx.lineWidth = 2.5; ctx.beginPath();
+      ctx.arc(cx, cy, r, G.t * 4, G.t * 4 + Math.PI * 1.4); ctx.stroke();
+    }
+  }
+  // İnşa modunda imlecin altındaki küp
+  if (insaModu && fare.i >= 0) {
+    const ok = G.sahip[fare.i] === G.oyuncu && G.bina[fare.i] === 0;
+    ctx.strokeStyle = ok ? "#7CFC9A" : "#ff6b6b"; ctx.lineWidth = 2;
+    ctx.strokeRect(sx + (fare.i % W) * z, sy + ((fare.i / W) | 0) * z, z, z);
+  }
+}
+function yildiz(cx, cy, r, renk) {
+  ctx.beginPath();
+  for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? r * 0.45 : r; ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = "#ffd23f"; ctx.fill(); ctx.lineWidth = Math.max(1.5, r / 5); ctx.strokeStyle = "#3a2a00"; ctx.stroke();
+}
+function sehirIkon(cx, cy, s) {
+  ctx.fillStyle = "#f4f1ea"; ctx.strokeStyle = "#2b2b2b"; ctx.lineWidth = Math.max(1, s / 10);
+  for (const [dx, hh] of [[-0.32, 0.5], [0, 0.8], [0.32, 0.6]]) { ctx.fillRect(cx + dx * s - s * 0.14, cy + s * 0.4 - hh * s, s * 0.28, hh * s); ctx.strokeRect(cx + dx * s - s * 0.14, cy + s * 0.4 - hh * s, s * 0.28, hh * s); }
+}
+function kaleIkon(cx, cy, s) {
+  ctx.fillStyle = "#8d8f96"; ctx.strokeStyle = "#1f2024"; ctx.lineWidth = Math.max(1, s / 10);
+  ctx.beginPath(); ctx.moveTo(cx - s * 0.4, cy + s * 0.4); ctx.lineTo(cx - s * 0.4, cy - s * 0.3); ctx.lineTo(cx - s * 0.2, cy - s * 0.3); ctx.lineTo(cx - s * 0.2, cy - s * 0.15);
+  ctx.lineTo(cx, cy - s * 0.15); ctx.lineTo(cx, cy - s * 0.3); ctx.lineTo(cx + s * 0.2, cy - s * 0.3); ctx.lineTo(cx + s * 0.2, cy - s * 0.15); ctx.lineTo(cx + s * 0.4, cy - s * 0.15);
+  ctx.lineTo(cx + s * 0.4, cy + s * 0.4); ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
+// ================================================================ Arayüz
+let arayuzZaman = 0, insaModu = 0;
+function arayuz(zorla) {
+  if (!G || durum !== "oyun") return;
+  const simdi = performance.now();
+  if (!zorla && simdi - arayuzZaman < 250) return;
+  arayuzZaman = simdi;
+  const u = G.uluslar[G.oyuncu], t = tavan(u);
+  $("ust").innerHTML = `<div class="ad"><span class="renk" style="background:${u.renk}"></span>${esc(u.ad)}</div>
+    <div class="sat">🪖 ${fmt(u.asker)} <small>/ ${fmt(t)} · +${fmt(buyume(u))}/sn</small></div>
+    <div class="sat">💰 ${fmt(u.altin)} <small>· +${gelir(u).toFixed(1).replace(".", ",")}/sn</small></div>
+    <div class="sat">🗺️ %${(u.alan / karaSay * 100).toFixed(1).replace(".", ",")} <small>· ${fmt(u.alan)} küp</small></div>`;
+  const s = SEN[G.id];
+  $("btnSehir").textContent = `${s.sehir} 💰${fmt(binaFiyat(u, 2))}`;
+  $("btnKale").textContent = `${s.kale} 💰${fmt(binaFiyat(u, 3))}`;
+  $("btnSehir").classList.toggle("sec", insaModu === 2); $("btnKale").classList.toggle("sec", insaModu === 3);
+  $("btnSehir").disabled = u.altin < binaFiyat(u, 2) && insaModu !== 2;
+  $("btnKale").disabled = u.altin < binaFiyat(u, 3) && insaModu !== 3;
+  // Sıralama
+  const canli = G.uluslar.filter(v => v.canli).sort((a, b) => b.alan - a.alan);
+  let h = "";
+  if (!G.serbest) {
+    const top = [0, 0, 0];
+    for (const v of canli) top[v.takim === -1 ? 2 : v.takim] += v.alan;
+    const renk = ["#3b82f6", "#ef4444", "#9ca3af"];
+    h += `<div class="takim"><div style="display:flex;justify-content:space-between;font-size:12.5px"><span>${esc(G.takimlar[0])} %${Math.round(top[0] / karaSay * 100)}</span><span>${esc(G.takimlar[1])} %${Math.round(top[1] / karaSay * 100)}</span></div>
+      <div class="cubuk">${top.map((v, k) => `<i style="width:${v / karaSay * 100}%;background:${renk[k]}"></i>`).join("")}</div></div>`;
+  }
+  const goster = canli.slice(0, innerHeight < 520 ? 4 : 7);
+  if (!goster.includes(u)) goster.push(u);
+  h += goster.map(v => `<div class="s${v === u ? " ben" : ""}"><span class="renk" style="background:${v.renk}"></span>${esc(v.ad)}<b>%${(v.alan / karaSay * 100).toFixed(1).replace(".", ",")}</b></div>`).join("");
+  h += `<div style="font-size:12px;color:#aeb7c7;margin-top:4px">${canli.length} ülke ayakta · ${Math.floor(G.t / 60)}:${String(Math.floor(G.t % 60)).padStart(2, "0")}</div>`;
+  $("sira").innerHTML = h;
+}
+function gorunum() {
+  const oyun = durum === "oyun";
+  for (const id of ["ust", "sira"]) $(id).style.display = oyun ? "block" : "none";
+  $("alt").style.display = oyun ? "flex" : "none";
+  $("kamera").style.display = oyun || durum === "secim" ? "flex" : "none";
+  $("secim").style.display = durum === "secim" ? "block" : "none";
+  if (!oyun) $("ipucu").style.display = "none";
+}
+function oranYaz() { $("oranYazi").textContent = "%" + $("oran").value + " güç"; }
+$("oran").oninput = oranYaz;
+function oranDegis(d) { $("oran").value = clamp(+$("oran").value + d, 5, 100); oranYaz(); }
+
+// ================================================================ Menüler
+function perde(id, ac) { $(id).classList.toggle("on", ac); }
+function menuAc() {
+  durum = "menu"; gorunum();
+  const k = $("kMenu");
+  k.innerHTML = `<h1>🏰 Küp Fetih</h1>
+    <p>Bir ülke seç, askerlerini topla, sınırlarını genişlet! Avrupa, Kuzey Afrika ve Orta Doğu haritasında şehir kur, kale yap, komşularını fethet.</p>
+    <h2>Senaryo</h2>
+    <div class="senaryo">${SENARYOLAR.map(s => `<button class="btn${save.scenario === s.id ? " sec" : ""}" data-sen="${s.id}">${s.ikon} ${esc(s.ad)}<small>${esc(s.alt)}</small></button>`).join("")}</div>
+    <h2>Zorluk</h2>
+    <div class="satir">${Object.entries(DIFFS).map(([id, d]) => `<button class="btn${save.diff === id ? " sec" : ""}" data-zor="${id}">${d.ad}</button>`).join("")}</div>
+    <div class="istat"><div><b>🏆 ${fmt(save.wins)}</b><span>Zafer</span></div><div><b>🎮 ${fmt(save.games)}</b><span>Oyun</span></div>
+      <div><b>🗺️ %${save.bestPct}</b><span>En geniş toprak</span></div><div><b>⚔️ ${fmt(save.eliminated)}</b><span>Yok edilen ülke</span></div></div>
+    <div class="satir"><button class="btn go" id="mBasla" style="font-size:18px;padding:12px">▶ Ülkeni seç</button></div>
+    <div class="satir" style="margin-top:8px"><button class="btn" id="mYardim">❓ Nasıl oynanır</button><button class="btn" id="mSes">${save.muted ? "🔇 Ses kapalı" : "🔊 Ses açık"}</button></div>`;
+  k.querySelectorAll("[data-sen]").forEach(b => b.onclick = () => { save.scenario = b.dataset.sen; persist(true); SFX.click(); senaryoyuKur(save.scenario); menuAc(); });
+  k.querySelectorAll("[data-zor]").forEach(b => b.onclick = () => { save.diff = b.dataset.zor; persist(true); SFX.click(); menuAc(); });
+  $("mBasla").onclick = () => { initAudio(); SFX.click(); secimAc(); };
+  $("mYardim").onclick = () => { SFX.click(); yardimAc(); };
+  $("mSes").onclick = () => { save.muted = !save.muted; if (A.master) A.master.gain.value = save.muted ? 0 : 0.45; persist(true); menuAc(); };
+  if (!G || G.id !== save.scenario || G.oyuncu >= 0) senaryoyuKur(save.scenario);
+  sigdir(); kamSinir(); G.kirli = true;
+  perde("pMenu", true);
+}
+function yardimAc() {
+  const s = SEN[save.scenario];
+  $("kYardim").innerHTML = `<h1>❓ Nasıl oynanır</h1>
+    <p>1. <b>Ülkeni seç</b>: haritada bir ülkeye dokun ya da listeden seç. Altın yıldız başkentindir.</p>
+    <p>2. <b>Askerlerin</b> toprakların ile çoğalır. Üst sınırı toprak ve ${esc(s.sehir.split(" ")[1])}lar belirler.</p>
+    <p>3. <b>Saldırmak</b> için alttaki çubukla gücü seç (%5–100), sonra komşu bir ülkeye dokun. Askerlerin sınırdan başlayıp dokunduğun yere doğru küp küp ilerler.</p>
+    <p>4. Ormanlar, çöller ve dağlar zordur. Kalabalık ülkeler, ${esc(s.kale.split(" ")[1])} çevreleri ve başkentler çok zordur. Denizden çıkarma 3 kat pahalıdır.</p>
+    <p>5. <b>Altınla</b> ${esc(s.sehir)} (daha çok asker) ve ${esc(s.kale)} (çevresi zor alınır) kur: düğmeye bas, sonra kendi toprağına dokun.</p>
+    <p>6. <b>Kazanmak</b> için: Normal'de karanın %50'sini al. Savaş senaryolarında ittifakın karanın %70'ini alsın ya da düşman ittifak yok olsun. Müttefiklerine saldıramazsın; tarafsız ülkeler sadece kendilerine saldıranla savaşır.</p>
+    <p style="font-size:13px">Klavye: Q/E güç −/+ · C ${esc(s.sehir.split(" ")[1])} · F ${esc(s.kale.split(" ")[1])} · Space başkente git · 1/2/3 hız · Esc/P duraklat · WASD/oklar kaydır · tekerlek yakınlaş.</p>
+    <div class="satir"><button class="btn go" id="yTamam">Tamam</button></div>`;
+  $("yTamam").onclick = () => { perde("pYardim", false); SFX.click(); if (!save.helpSeen) { save.helpSeen = true; persist(true); } };
+  perde("pYardim", true);
+}
+function secimAc() {
+  perde("pMenu", false);
+  durum = "secim"; secili = -1; gorunum();
+  senaryoyuKur(save.scenario);
+  const onceki = save.nation[save.scenario];
+  const u = G.uluslar.find(v => v.ad === onceki && v.canli);
+  if (u) ulusSec(u.i);
+  else secimBilgi();
+  sigdir(); kamSinir(); G.kirli = true;
+  if (!save.helpSeen) yardimAc();
+}
+function ulusSec(i) {
+  secili = i; G.kirli = true; secimBilgi();
+}
+function takimAdi(u) { return G.serbest ? "" : u.takim === -1 ? "Tarafsız" : G.takimlar[u.takim]; }
+function secimBilgi() {
+  const u = G.uluslar[secili];
+  $("btnBasla").disabled = !u;
+  $("secimBilgi").innerHTML = u ? `<span class="renk" style="background:${u.renk};vertical-align:-2px"></span> <b>${esc(u.ad)}</b> · %${(u.alan / karaSay * 100).toFixed(1).replace(".", ",")} toprak${takimAdi(u) ? " · " + esc(takimAdi(u)) : ""}` : "Haritada bir ülkeye dokun";
+}
+function listeAc() {
+  const l = G.uluslar.filter(u => u.canli).sort((a, b) => b.alan - a.alan);
+  $("kListe").innerHTML = `<h1>📋 Ülkeler</h1><div class="liste">${l.map(u => `<button data-u="${u.i}"><span class="renk" style="background:${u.renk}"></span>${esc(u.ad)}<span class="b">${takimAdi(u) ? esc(takimAdi(u)) + " · " : ""}%${(u.alan / karaSay * 100).toFixed(1).replace(".", ",")}</span></button>`).join("")}</div>
+    <div class="satir"><button class="btn" id="lKapat">Kapat</button></div>`;
+  $("kListe").querySelectorAll("[data-u]").forEach(b => b.onclick = () => { SFX.click(); ulusSec(+b.dataset.u); odakla(G.uluslar[+b.dataset.u].baskent, Math.max(kam.z, 10)); perde("pListe", false); });
+  $("lKapat").onclick = () => perde("pListe", false);
+  perde("pListe", true);
+}
+$("btnListe").onclick = () => { SFX.click(); listeAc(); };
+$("btnRastgele").onclick = () => { const l = G.uluslar.filter(u => u.canli && u.alan >= 15); const u = l[(Math.random() * l.length) | 0]; SFX.click(); ulusSec(u.i); odakla(u.baskent, Math.max(kam.z, 8)); };
+$("btnBasla").onclick = () => { if (secili >= 0) oyunuBaslat(secili); };
+function oyunuBaslat(i) {
+  initAudio(); SFX.click();
+  const u = G.uluslar[i];
+  u.oyuncu = true; G.oyuncu = i; G.baslangic = u.alan;
+  save.nation[G.id] = u.ad; save.games++; persist(true);
+  durum = "oyun"; duraklat = false; hizKat = 1; insaModu = 0; $("btnHiz").textContent = "⏩ 1×";
+  gorunum(); G.kirli = true;
+  odakla(u.baskent, clamp(Math.min(innerWidth, innerHeight) / Math.max(18, Math.sqrt(u.alan) * 2.2), 5, 26));
+  notify(`${SEN[G.id].ikon} ${u.ad} senin! Komşu bir ülkeye dokunarak saldır.`);
+  ipucuGoster("Gücü seç, sonra saldırmak istediğin yere dokun");
+}
+function ipucuGoster(t) { $("ipucu").textContent = t; $("ipucu").style.display = "block"; clearTimeout(ipucuGoster.z); ipucuGoster.z = setTimeout(() => $("ipucu").style.display = "none", 5000); }
+function durAc() {
+  if (durum !== "oyun" || G.bitti) return;
+  duraklat = true;
+  $("kDur").innerHTML = `<h1>⏸ Duraklatıldı</h1><div class="satir" style="flex-direction:column">
+    <button class="btn go" id="dDevam">▶ Devam et</button><button class="btn" id="dYardim">❓ Nasıl oynanır</button>
+    <button class="btn" id="dSes">${save.muted ? "🔇 Ses kapalı" : "🔊 Ses açık"}</button><button class="btn" id="dMenu">🚪 Oyundan çık (menü)</button></div>`;
+  $("dDevam").onclick = () => { perde("pDur", false); duraklat = false; SFX.click(); };
+  $("dYardim").onclick = () => yardimAc();
+  $("dSes").onclick = () => { save.muted = !save.muted; if (A.master) A.master.gain.value = save.muted ? 0 : 0.45; persist(true); durAc(); };
+  $("dMenu").onclick = () => { perde("pDur", false); duraklat = false; SFX.click(); oyunBitti(false, true); };
+  perde("pDur", true);
+}
+function oyunBitti(kazandi, cikti) {
+  if (G.bitti) return;
+  G.bitti = true;
+  const u = G.uluslar[G.oyuncu];
+  const enGenis = Math.round(Math.max(u.alan, G.baslangic) / karaSay * 100);
+  save.bestPct = Math.max(save.bestPct, Math.round(u.alan / karaSay * 100));
+  save.conquered += G.alinan; save.eliminated += G.elenen;
+  if (kazandi) { save.wins++; save.winsBy[G.id] = (save.winsBy[G.id] || 0) + 1; SFX.zafer(); } else if (!cikti) SFX.yenilgi();
+  persist(true);
+  if (cikti) { menuAc(); return; }
+  durum = "bitti"; gorunum();
+  const dk = Math.floor(G.t / 60), sn = Math.floor(G.t % 60);
+  $("kSon").innerHTML = `<h1>${kazandi ? "🏆 Zafer!" : "🏳️ Yenildin"}</h1>
+    <p>${kazandi ? `${esc(u.ad)} ${G.serbest ? "haritanın hâkimi oldu" : "ve müttefikleri savaşı kazandı"}!` : `${esc(u.ad)} haritadan silindi. Bir dahaki sefere sınırlarını kalelerle koru!`}</p>
+    <div class="istat"><div><b>🗺️ %${Math.round(u.alan / karaSay * 100)}</b><span>Son toprak</span></div><div><b>⚔️ ${G.elenen}</b><span>Yok ettiğin ülke</span></div>
+      <div><b>🧱 ${fmt(G.alinan)}</b><span>Fethettiğin küp</span></div><div><b>⏱️ ${dk}:${String(sn).padStart(2, "0")}</b><span>Süre</span></div></div>
+    <div class="satir"><button class="btn go" id="sTekrar">🔁 Aynı ülkeyle tekrar</button><button class="btn" id="sMenu">Menü</button></div>`;
+  $("sTekrar").onclick = () => { perde("pSon", false); const ad = u.ad; senaryoyuKur(G.id); const v = G.uluslar.find(x => x.ad === ad); durum = "secim"; oyunuBaslat(v.i); };
+  $("sMenu").onclick = () => { perde("pSon", false); menuAc(); };
+  perde("pSon", true);
+}
+$("btnSehir").onclick = () => { SFX.click(); insaModu = insaModu === 2 ? 0 : 2; arayuz(true); if (insaModu) ipucuGoster("Şehrini kurmak için kendi toprağına dokun"); };
+$("btnKale").onclick = () => { SFX.click(); insaModu = insaModu === 3 ? 0 : 3; arayuz(true); if (insaModu) ipucuGoster("Sınırına yakın kendi toprağına dokun"); };
+$("btnHiz").onclick = () => { hizKat = hizKat === 1 ? 2 : hizKat === 2 ? 3 : 1; $("btnHiz").textContent = "⏩ " + hizKat + "×"; SFX.click(); };
+$("btnDur").onclick = () => { SFX.click(); durAc(); };
+$("btnYak").onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 1.4);
+$("btnUzak").onclick = () => zoomAt(innerWidth / 2, innerHeight / 2, 1 / 1.4);
+$("btnEv").onclick = () => { if (G && G.oyuncu >= 0) odakla(G.uluslar[G.oyuncu].baskent); else sigdir(); };
+
+// ================================================================ Tıklama / dokunma
+function kupAt(px, py) {
+  const x = Math.floor(kam.x + px / kam.z), y = Math.floor(kam.y + py / kam.z);
+  if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+  return y * W + x;
+}
+const fare = { i: -1 };
+function tikla(px, py) {
+  if (!G) return;
+  let i = kupAt(px, py);
+  if (durum === "secim") {
+    if (i >= 0 && G.sahip[i] >= 0) { SFX.click(); ulusSec(G.sahip[i]); }
+    return;
+  }
+  if (durum !== "oyun" || G.bitti) return;
+  const u = G.uluslar[G.oyuncu];
+  if (i < 0 || !KARA[i]) { if (insaModu) { insaModu = 0; arayuz(true); } return; }
+  if (insaModu) {
+    if (G.sahip[i] !== u.i) { notify("Kendi toprağına kurmalısın"); return; }
+    if (G.bina[i]) { notify("Burada zaten bir bina var"); return; }
+    if (binaKur(u, i, insaModu)) { SFX.insa(); G.kirli = true; notify(`${insaModu === 2 ? SEN[G.id].sehir : SEN[G.id].kale} kuruldu!`); }
+    else notify("Yetersiz altın");
+    insaModu = 0; arayuz(true); return;
+  }
+  const o = G.sahip[i];
+  if (o === u.i) return;
+  const v = G.uluslar[o];
+  if (dost(u, v)) { notify(`🤝 ${v.ad} müttefikin, saldıramazsın`); SFX.kotu(); return; }
+  const guc = u.asker * (+$("oran").value / 100);
+  if (guc < 2) { notify("Yeterli askerin yok, biraz bekle"); return; }
+  if (!seferBaslat(u, o, guc, i)) { notify(`${v.ad} ile sınırın yok (denizden de ulaşılamıyor)`); SFX.kotu(); return; }
+  SFX.saldir();
+}
+function zoomAt(px, py, k) {
+  const gx = kam.x + px / kam.z, gy = kam.y + py / kam.z;
+  kam.z *= k; kamSinir();
+  kam.x = gx - px / kam.z; kam.y = gy - py / kam.z; kamSinir();
+}
+const isaretler = new Map();   // pointerId → {x, y, sx, sy, kaydi}
+let pinch = null;
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId);
+  isaretler.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, kaydi: false });
+  if (isaretler.size === 2) { const [a, b] = [...isaretler.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) }; for (const p of isaretler.values()) p.kaydi = true; }
+});
+cv.addEventListener("pointermove", e => {
+  fare.i = kupAt(e.clientX, e.clientY);
+  if (durum === "secim" && e.pointerType === "mouse" && !isaretler.size) { /* üstüne gelince değil, tıklayınca seçilir */ }
+  const p = isaretler.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (isaretler.size === 2 && pinch) {
+    const [a, b] = [...isaretler.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch.d > 0) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / pinch.d);
+    pinch.d = d; return;
+  }
+  if (!p.kaydi && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 7) p.kaydi = true;
+  if (p.kaydi) { kam.x -= dx / kam.z; kam.y -= dy / kam.z; kamSinir(); }
+});
+function birak(e) {
+  const p = isaretler.get(e.pointerId); if (!p) return;
+  isaretler.delete(e.pointerId);
+  if (isaretler.size < 2) pinch = null;
+  if (!p.kaydi && e.type === "pointerup" && (e.button === 0 || e.pointerType !== "mouse")) tikla(e.clientX, e.clientY);
+}
+cv.addEventListener("pointerup", birak);
+cv.addEventListener("pointercancel", birak);
+cv.addEventListener("wheel", e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+cv.addEventListener("contextmenu", e => e.preventDefault());
+const tuslar = {};
+addEventListener("keydown", e => {
+  tuslar[e.code] = true;
+  if (durum !== "oyun") { if (e.code === "Escape" && $("pYardim").classList.contains("on")) perde("pYardim", false); return; }
+  if (e.code === "Escape" || e.code === "KeyP") { if ($("pDur").classList.contains("on")) { perde("pDur", false); duraklat = false; } else if (insaModu) { insaModu = 0; arayuz(true); } else durAc(); }
+  else if (e.code === "KeyQ") oranDegis(-10);
+  else if (e.code === "KeyE") oranDegis(10);
+  else if (e.code === "KeyC") $("btnSehir").click();
+  else if (e.code === "KeyF") $("btnKale").click();
+  else if (e.code === "Space") { e.preventDefault(); odakla(G.uluslar[G.oyuncu].baskent); }
+  else if (e.code === "Digit1" || e.code === "Digit2" || e.code === "Digit3") { hizKat = +e.code.slice(-1); $("btnHiz").textContent = "⏩ " + hizKat + "×"; }
+  else if (e.code === "Equal" || e.code === "NumpadAdd") zoomAt(innerWidth / 2, innerHeight / 2, 1.25);
+  else if (e.code === "Minus" || e.code === "NumpadSubtract") zoomAt(innerWidth / 2, innerHeight / 2, 0.8);
+});
+addEventListener("keyup", e => { tuslar[e.code] = false; });
+setInterval(() => {   // klavyeyle kaydırma
+  if (durum !== "oyun" && durum !== "secim") return;
+  const h = 14 / kam.z;
+  if (tuslar.KeyW || tuslar.ArrowUp) kam.y -= h; if (tuslar.KeyS || tuslar.ArrowDown) kam.y += h;
+  if (tuslar.KeyA || tuslar.ArrowLeft) kam.x -= h; if (tuslar.KeyD || tuslar.ArrowRight) kam.x += h;
+  kamSinir();
+}, 16);
+addEventListener("resize", boyut);
+
+// ================================================================ Başlat
+window.fetih = { get G() { return G; }, get durum() { return durum; }, kam, W, H, karaSay, tikla, oyunuBaslat, ulusSec, seferBaslat, adim, tavan, binaKur };
+boyut();
+senaryoyuKur(save.scenario);
+sigdir();
+oranYaz();
+menuAc();
+reportStats();
+requestAnimationFrame(dongu);
+</script>
+</body>
+</html>
