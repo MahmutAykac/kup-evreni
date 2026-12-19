@@ -1,0 +1,58 @@
+# Bu dosya herkese açık MahmutAykac/kup-evreni deposunda çalışır (.github/workflows/mac-dmg-tekrar.yml).
+# Kaynağı roblox-ai deposunda: .github/kup-evreni-depo/mac-dmg-tekrar.yml (değiştirince oraya da kopyala).
+# Ne yapar: "Mac kurulum dosyası (dmg)" işi GitHub'ın Mac makinesi bulunamadığı için düşerse
+# ("job was not acquired by Runner", Mac kapasitesi dolu) birkaç dakika bekleyip işi yeniden başlatır.
+# Yeniden denemez: daha yeni bir dmg çalışması varsa (eskisi bilerek iptal edilmiştir), iş bir Mac makinesinde
+# gerçekten çalışıp hata verdiyse (kod hatası, yeniden denemek çözmez) ya da art arda DENEME_SINIRI kez denendiyse.
+name: Mac dmg yeniden dene
+on:
+  workflow_run:
+    workflows: ["Mac kurulum dosyası (dmg)"]
+    types: [completed]
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: mac-dmg-tekrar
+  cancel-in-progress: true
+env:
+  DENEME_SINIRI: 3
+  BEKLE_SANIYE: 300
+jobs:
+  tekrar:
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mac makinesi bulunamadığı için mi düştü?
+        id: k
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WF_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          R="repos/$GITHUB_REPOSITORY/actions"
+          yeni_var() {
+            # Bu çalışmadan sonra başlamış bir dmg çalışması var mı? (varsa o işi zaten yapıyor)
+            EN_YENI=$(gh api "$R/workflows/$WF_ID/runs?per_page=1" -q '.workflow_runs[0].id')
+            [ "$EN_YENI" != "$RUN_ID" ]
+          }
+          if yeni_var; then echo "Daha yeni bir dmg çalışması var, yeniden denemeye gerek yok."; echo "yap=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Mac makinesine hiç ulaşmamış (makine adı boş) bir dmg işi var mı?
+          ULASMADI=$(gh api "$R/runs/$RUN_ID/jobs" -q '[.jobs[] | select(.name == "dmg" and .conclusion != "success" and .conclusion != "skipped" and (.runner_name // "") == "")] | length')
+          if [ "$ULASMADI" = "0" ]; then echo "İş bir Mac makinesinde çalışıp düştü; yeniden denemek çözmez, kayıtlara bak."; echo "yap=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Art arda kaç kez yeniden denendi? (en yeni çalışmalardan geriye, bu iş akışının başlattığı elle başlatmalar)
+          DENEME=$(gh api "$R/workflows/$WF_ID/runs?per_page=20" -q '[.workflow_runs[] | (.event == "workflow_dispatch" and .triggering_actor.login == "github-actions[bot]" and .conclusion != "success")] | (index(false) // length)')
+          echo "Şimdiye kadarki yeniden deneme: $DENEME / $DENEME_SINIRI"
+          if [ "$DENEME" -ge "$DENEME_SINIRI" ]; then echo "::warning::Mac makinesi $DENEME_SINIRI denemede de bulunamadı; daha sonra Actions sekmesinden elle başlat."; echo "yap=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "GitHub Mac makinesi bulamamış; $BEKLE_SANIYE saniye sonra yeniden denenecek."
+          sleep "$BEKLE_SANIYE"
+          if yeni_var; then echo "Beklerken daha yeni bir dmg çalışması başladı, yeniden denemeye gerek yok."; echo "yap=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "yap=1" >> "$GITHUB_OUTPUT"
+      - name: dmg işini yeniden başlat
+        if: steps.k.outputs.yap == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Elle başlatma (workflow_dispatch): GitHub'ın kendi anahtarıyla başlatılabilen tek yol bu
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/mac-dmg.yml/dispatches" -f ref=main
+          echo "Mac dmg işi yeniden başlatıldı."

@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Küp Takla</title>
+<!--
+  Küp Takla: küp karakterini fırlat, merdivenlerden ve engellerden bez bebek gibi savrularak yuvarlan (ragdoll).
+  Küp Evreni platformunda çalışır (tek başına da açılır). Kayıt anahtarı: kupTakla.
+  Kayıt: { money, best, runs, totalScore, bestFlips, bestDist, hits, launcher, owned, map, maps, up: { guc, kaucuk, puan }, passes, giftIds, helpSeen, muted }
+  Fizik: kendi Verlet bez bebeği (RAG: 13 nokta, KEMIK: uzaklık kısıtları), dünya eksenlere hizalı kutulardan (kutu-nokta çarpışması).
+  Puan: sert çarpmalar (hız − ESIK) × 10, her tam takla +100, zıplatıcı +25, ulaşılan mesafe × 2; hepsi Puan çarpanıyla.
+  Para = puan / 5 (2x Para geçişiyle iki katı). Haritalar tohumdan (LCG) aynı üretilir.
+  Kontroller: dokun / tıkla / Space: fırlat (önce güç çubuğu, ikinci dokunuşta bırak) · Esc / P: duraklat.
+  Kan, kırılan kemik yok: çarpınca küp kıvılcımları çıkar.
+  Godot sürümü: godot/betikler/takla.gd (aynı kurallar, sayılar, harita üretimi ve kayıt).
+  Test kancası: window.step(sn) oyun mantığını elle ilerletir; window.takla test için iç durumu verir.
+-->
+<script src="../../ortak/dil.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>/* Küp Evreni grafik modu (Profil → Grafik modu): performans | dengeli | yuksek */(function () { try {
+  var m = "dengeli"; try { m = JSON.parse(localStorage.getItem("kupGrafik") || '"dengeli"'); } catch (e) {}
+  if (m !== "performans" && m !== "yuksek") return;
+  var O = THREE.WebGLRenderer, Y = function (p) {
+    p = p || {}; p.antialias = m === "yuksek";
+    var r = new O(p), sp = r.setPixelRatio.bind(r);
+    r.setPixelRatio = function (x) { sp(m === "yuksek" ? Math.min(2, window.devicePixelRatio || 1) : Math.max(0.5, (x || 1) * 0.6)); };
+    r.setPixelRatio(1);
+    if (m === "performans") Object.defineProperty(r.shadowMap, "enabled", { get: function () { return false; }, set: function () {} });
+    return r;
+  };
+  Y.prototype = O.prototype; THREE.WebGLRenderer = Y;
+} catch (e) {} })();</script>
+<style>
+  :root { --panel: rgba(30, 40, 66, 0.72); --line: rgba(255,255,255,0.2); --text: #fff; --gold: #ffd23f; --card: #f3f8ff; --ink: #1d2a44; --accent: #ff6b35; }
+  * { box-sizing: border-box; }
+  html, body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; overscroll-behavior: none; }
+  html, body { margin: 0; height: 100%; background: #9fd3ff; color: var(--text); font-family: "Trebuchet MS", system-ui, sans-serif;
+    overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: none; }
+  button { font: inherit; color: inherit; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .pill { background: var(--panel); border-radius: 14px; padding: 7px 12px; }
+  #money { position: fixed; left: 14px; top: 12px; font-size: 20px; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #score { position: fixed; left: 0; right: 0; top: 6px; text-align: center; font-size: 60px; font-weight: 700; pointer-events: none;
+    text-shadow: 0 3px 0 rgba(0,0,0,0.15), 0 0 14px rgba(0,0,0,0.2); font-variant-numeric: tabular-nums; }
+  #sub { position: fixed; left: 0; right: 0; top: 76px; text-align: center; font-size: 18px; font-weight: 700; color: #fff3a8; pointer-events: none;
+    text-shadow: 0 2px 3px rgba(0,0,0,0.5); }
+  #pause { position: fixed; right: 14px; top: 12px; width: 52px; height: 48px; border: 2px solid var(--line); background: var(--panel); border-radius: 14px;
+    cursor: pointer; font-size: 20px; font-weight: 700; }
+  #launchBox { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); display: none; flex-direction: column; align-items: center; gap: 10px; width: min(420px, calc(100vw - 32px)); }
+  #powerBar { width: 100%; height: 22px; border-radius: 11px; background: rgba(0,0,0,0.35); overflow: hidden; border: 2px solid rgba(255,255,255,0.6); display: none; }
+  #powerFill { height: 100%; width: 0; background: linear-gradient(90deg, #06d6a0, #ffd23f 60%, #ff4d4d); }
+  #btnLaunch { width: 100%; border: 0; border-radius: 18px; padding: 16px; font-size: 24px; font-weight: 700; cursor: pointer; background: var(--accent); color: #fff;
+    box-shadow: 0 6px 0 #b8431c; }
+  #btnLaunch:active { transform: translateY(3px); box-shadow: 0 3px 0 #b8431c; }
+  #toasts { position: fixed; top: 110px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center;
+    pointer-events: none; z-index: 20; width: max-content; max-width: calc(100vw - 32px); }
+  .toast { background: rgba(243,248,255,0.96); color: var(--ink); padding: 6px 14px; border-radius: 10px; font-size: 15px; animation: tfade 3s forwards; text-align: center; }
+  @keyframes tfade { 0%, 82% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
+  .pop { position: fixed; pointer-events: none; font-weight: 700; font-size: 20px; color: #ffd23f; text-shadow: 0 2px 3px rgba(0,0,0,0.5); animation: rise 0.9s forwards;
+    z-index: 4; white-space: nowrap; transform: translateX(-50%); }
+  .pop.big { font-size: 30px; color: #fff3a8; }
+  @keyframes rise { 30% { opacity: 1; } to { opacity: 0; margin-top: -60px; } }
+  .overlay { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center; background: rgba(10,20,40,0.55);
+    padding: 16px; overflow-y: auto; touch-action: pan-y; z-index: 10; }
+  .overlay.light { background: rgba(10,20,40,0.25); }
+  .overlay.show { display: flex; }
+  .card { background: var(--card); color: var(--ink); border-radius: 18px; padding: 18px 22px; width: 100%; max-width: 540px; margin: auto 0; line-height: 1.45;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.3); text-align: center; }
+  .card h1 { margin: 0 0 8px; font-size: 27px; color: #d9480f; }
+  .card ul { padding-left: 20px; margin: 8px 0; text-align: left; }
+  .card li { margin: 5px 0; }
+  .muted { color: #5b6b85; font-size: 14px; }
+  .goldtxt { color: #b07800; font-weight: 700; }
+  .bigscore { font-size: 60px; font-weight: 700; color: #d9480f; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .rec { color: #d0453a; font-weight: 700; }
+  .btn { border: 0; border-radius: 12px; padding: 12px 14px; cursor: pointer; font-weight: 700; background: #e1e9f5; color: #2b3a55; font-size: 16px; }
+  .btn.go { background: var(--accent); color: #fff; font-size: 19px; }
+  .btn.gold { background: var(--gold); color: #4a3a00; }
+  .btn.green { background: #06d6a0; color: #fff; }
+  .btn.sel { background: #1d2a44; color: #fff; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .col { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .rowb { display: flex; gap: 8px; }
+  .rowb .btn { flex: 1; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg .btn { flex: 1 1 30%; padding: 9px 8px; font-size: 14px; }
+  .item { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid #dfe8f5; text-align: left; }
+  .item .ic { font-size: 30px; text-align: center; }
+  .item .btn { min-width: 104px; font-size: 14px; padding: 9px 12px; }
+  .sect { text-align: left; font-weight: 700; color: #d9480f; font-size: 18px; margin-top: 14px; }
+  .lvl { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: middle; }
+  .lvl i { width: 10px; height: 10px; border-radius: 3px; background: #cfd9e8; }
+  .lvl i.on { background: var(--accent); }
+  table.res { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 16px; }
+  table.res td { padding: 4px 6px; border-bottom: 1px solid #dfe8f5; text-align: left; }
+  table.res td.n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  #noWebgl { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 16px; text-align: center; font-size: 18px; color: #222; background: #fff; z-index: 50; }
+  @media (max-width: 560px), (max-height: 480px) {
+    #score { font-size: 46px; }
+    #sub { top: 60px; font-size: 15px; }
+    #money { font-size: 17px; }
+    .card { padding: 14px 16px; }
+    .bigscore { font-size: 50px; }
+    #btnLaunch { padding: 12px; font-size: 20px; }
+  }
+  @media (orientation: portrait) { #ovOver { align-items: flex-end; } #ovOver .card { margin: 0; } }
+  @media (orientation: landscape) { #ovOver { justify-content: flex-end; } #ovOver .card { max-width: min(480px, 54vw); } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="money" class="pill">💰 0</div>
+<div id="score" style="display:none">0</div>
+<div id="sub"></div>
+<button id="pause" title="Duraklat (Esc)" style="display:none">II</button>
+<div id="launchBox">
+  <div id="powerBar"><div id="powerFill"></div></div>
+  <button id="btnLaunch">🚀 FIRLAT</button>
+</div>
+<div id="toasts"></div>
+
+<div id="ovStart" class="overlay light"><div class="card">
+  <h1>🤸 Küp Takla</h1>
+  <div style="color:#3b4a66">Kendini fırlat, merdivenlerden savrularak yuvarlan! Ne kadar sert çarpar, ne kadar takla atarsan o kadar puan.</div>
+  <div class="goldtxt" id="startInfo" style="margin-top:8px"></div>
+  <div class="sect" style="font-size:16px">Harita</div>
+  <div class="seg" id="mapSel"></div>
+  <div class="sect" style="font-size:16px">Fırlatıcı</div>
+  <div class="seg" id="launSel"></div>
+  <div class="col">
+    <button class="btn go" id="btnPlay">▶ Oyna</button>
+    <div class="rowb"><button class="btn" data-open="ovShop">🛒 Mağaza</button><button class="btn" data-open="ovHelp">❓ Nasıl oynanır?</button></div>
+    <div class="rowb"><button class="btn" data-mute></button><button class="btn" data-exit>Çık</button></div>
+  </div>
+</div></div>
+<div id="ovPause" class="overlay"><div class="card">
+  <h1>Duraklatıldı</h1>
+  <div style="color:#3b4a66;font-size:19px" id="pauseInfo"></div>
+  <div class="col">
+    <button class="btn go" id="btnResume">Devam</button>
+    <div class="rowb"><button class="btn" data-play>Yeniden fırlat</button><button class="btn" data-menu>Menü</button></div>
+    <div class="rowb"><button class="btn" data-mute></button><button class="btn" data-exit>Çık</button></div>
+  </div>
+</div></div>
+<div id="ovOver" class="overlay light"><div class="card">
+  <h1 id="overTitle">Ah! Bitti!</h1>
+  <div class="bigscore" id="overScore">0</div>
+  <div class="muted">puan</div>
+  <table class="res" id="overTable"></table>
+  <div id="overBest" style="font-size:18px"></div>
+  <div class="goldtxt" id="overMoney" style="margin-top:4px"></div>
+  <div class="col">
+    <button class="btn go" data-play>🚀 Tekrar fırlat</button>
+    <div class="rowb"><button class="btn" data-open="ovShop">🛒 Mağaza</button><button class="btn" data-menu>Menü</button></div>
+  </div>
+</div></div>
+<div id="ovShop" class="overlay"><div class="card">
+  <h1>🛒 Mağaza</h1>
+  <div class="goldtxt" id="shopMoney" style="text-align:left;font-size:19px"></div>
+  <div class="sect">Fırlatıcılar</div>
+  <div id="launList"></div>
+  <div class="sect">Haritalar</div>
+  <div id="mapList"></div>
+  <div class="sect">Yükseltmeler</div>
+  <div id="upList"></div>
+  <div class="sect">Küp Jeton</div>
+  <div class="goldtxt" id="shopJeton" style="text-align:left"></div>
+  <div id="passList"></div>
+  <div class="muted" id="shopNote" style="margin-top:8px;text-align:left"></div>
+  <div class="col"><button class="btn" data-close>Kapat</button></div>
+</div></div>
+<div id="ovHelp" class="overlay"><div class="card">
+  <h1>Nasıl oynanır?</h1>
+  <ul>
+    <li><b>🚀 FIRLAT</b>'a bas (ya da ekrana dokun / <b>Space</b>): güç çubuğu dolup boşalır. Tekrar basınca o güçle fırlarsın.</li>
+    <li>Küp karakterin bez bebek gibi savrulur: merdivenlere, kutulara, direklere çarpar.</li>
+    <li>💥 <b>Sert çarpmalar</b> puan verir: ne kadar hızlı çarparsan o kadar çok.</li>
+    <li>🔄 Her tam <b>takla</b> +100, 🟣 <b>zıplatıcılar</b> +25 ve seni havaya atar, 📏 gittiğin <b>mesafe</b> de puan.</li>
+    <li>Durunca puanın 💰 paraya döner. Parayla <b>Mağaza</b>'dan kızak, top, roket ve yeni haritalar al; gücü, zıplamayı ve puanı yükselt.</li>
+    <li>Kan yok, kemik kırılmaz: sadece küp kıvılcımları!</li>
+  </ul>
+  <div class="muted">Klavye: Space / Enter fırlat · R yeniden fırlat · Esc / P duraklat.</div>
+  <div class="col"><button class="btn go" data-close>Anladım</button></div>
+</div></div>
+<div id="noWebgl">3D için WebGL gerekli; bu tarayıcıda açılamadı. Chrome / Edge ile açmayı dene.</div>
+
+<script>
+"use strict";
+// ================================================================ Yardımcılar
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = n => Math.floor(n).toLocaleString("tr-TR");
+function setText(el, t) { if (el._t !== t) { el._t = t; el.textContent = t; } }
+function notify(msg) {
+  const el = document.createElement("div");
+  el.className = "toast"; el.textContent = msg;
+  $("toasts").appendChild(el);
+  setTimeout(() => el.remove(), 3000);
+  while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
+}
+let popN = 0;
+function popText(txt, x, y, big) {
+  if (popN > 12 || !(x > -50 && x < innerWidth + 50 && y > -50 && y < innerHeight + 50)) return;
+  const el = document.createElement("div");
+  el.className = "pop" + (big ? " big" : ""); el.textContent = txt; el.style.left = x + "px"; el.style.top = y + "px";
+  document.body.appendChild(el); popN++;
+  setTimeout(() => { el.remove(); popN--; }, 900);
+}
+// Tohumlu rastgele (LCG, 32 bit): Godot sürümüyle aynı sayıları üretir
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296; }; }
+
+// ================================================================ Config (Godot sürümüyle aynı sayılar)
+const GRAVITY = 20;            // m/sn²
+const STEP_DT = 1 / 120;       // fizik adımı
+const ITER = 8;                // kısıt çözme tekrarı
+const DRAG = 0.999;            // hava sürtünmesi (adım başına)
+const FRICTION = 0.04;         // yüzey sürtünmesi: değdiği her adımda teğet hızın bu kadarı kaybolur
+const STATIC_V = 1;            // teğet hız bunun (m/sn) altındaysa nokta yüzeye tutunur (yatarken sürünmesin)
+const HIT_MIN = 4;             // bu hızın (m/sn) üstündeki çarpmalar puan verir
+const HIT_PTS = 10;            // (hız − HIT_MIN) × HIT_PTS puan
+const FLIP_PTS = 100, PAD_PTS = 25, DIST_PTS = 2;
+const PAD_V = 15, PAD_FWD = 5; // zıplatıcı en az bu hızla yukarı (ve ileri) atar; her zıplatıcı bir kez çalışır
+const REST_V = 0.6, REST_T = 1.4, MAX_T = 30;   // ağırlık merkezinin hızı REST_V altında REST_T sn kalırsa ya da MAX_T sn geçerse biter
+const MONEY_DIV = 5;           // para = puan / MONEY_DIV
+// Bez bebek noktaları (karakter +z'ye bakar, ayaklar y=0): [x, y, z, yarıçap]
+const RAG = [
+  [0, 1.78, 0, 0.22],                          // 0 kafa
+  [0.3, 1.45, 0, 0.13], [-0.3, 1.45, 0, 0.13], // 1 sol omuz, 2 sağ omuz
+  [0.16, 0.92, 0, 0.13], [-0.16, 0.92, 0, 0.13], // 3 sol kalça, 4 sağ kalça
+  [0.36, 1.12, 0, 0.1], [0.38, 0.8, 0, 0.1],   // 5 sol dirsek, 6 sol el
+  [-0.36, 1.12, 0, 0.1], [-0.38, 0.8, 0, 0.1], // 7 sağ dirsek, 8 sağ el
+  [0.16, 0.5, 0, 0.11], [0.16, 0.1, 0, 0.11],  // 9 sol diz, 10 sol ayak
+  [-0.16, 0.5, 0, 0.11], [-0.16, 0.1, 0, 0.11], // 11 sağ diz, 12 sağ ayak
+];
+// Kısıtlar: gövde (1-4 arası hepsi) ve boyun sert; kollar ve bacaklar zincir
+const BONES = [[1, 2], [3, 4], [1, 3], [2, 4], [1, 4], [2, 3], [0, 1], [0, 2], [0, 3], [0, 4],
+  [1, 5], [5, 6], [2, 7], [7, 8], [3, 9], [9, 10], [4, 11], [11, 12]];
+// Çizilen parçalar: [a, b, kalınlık, renk anahtarı]
+const LIMBS = [[1, 5, 0.2, "shirt"], [5, 6, 0.17, "skin"], [2, 7, 0.2, "shirt"], [7, 8, 0.17, "skin"],
+  [3, 9, 0.24, "pants"], [9, 10, 0.21, "pants"], [4, 11, 0.24, "pants"], [11, 12, 0.21, "pants"]];
+// Fırlatıcılar: v = [ileri, yukarı] m/sn, spin = baş öne / ayaklar geri hız farkı (takla), price: para
+const LAUNCHERS = [
+  { id: "it", name: "Atla", icon: "🦘", price: 0, v: [7, 6], spin: 3, desc: "Merdivenin başından kendini at." },
+  { id: "kizak", name: "Kızak", icon: "🛷", price: 400, v: [15, 5], spin: 5, desc: "Kızakla hızlanıp fırla." },
+  { id: "top", name: "Top", icon: "💣", price: 2500, v: [24, 13], spin: 7, desc: "Toptan atıl, havada takla at!" },
+  { id: "roket", name: "Roket", icon: "🚀", price: 9000, v: [34, 18], spin: 9, desc: "Roketle gökyüzüne, sonra paldır küldür!" },
+];
+const LAUN = Object.fromEntries(LAUNCHERS.map(l => [l.id, l]));
+// Haritalar: merdiven basamakları + tohumdan engeller (kutu, direk, zıplatıcı); price: para
+const MAPS = [
+  { id: "merdiven", name: "Dev Merdiven", icon: "🪜", price: 0, steps: 40, stepH: 1, stepD: 1.6, width: 10, seed: 11, block: 0.25, pad: 0.12, pillar: 0.06,
+    sky: [0x9fd3ff, 0xe8f6ff], step: [0xc9d3df, 0xaab6c4], floor: 0x7fbf6a },
+  { id: "dag", name: "Dağ Yamacı", icon: "⛰️", price: 1500, steps: 55, stepH: 1.5, stepD: 2.6, width: 16, seed: 23, block: 0.35, pad: 0.16, pillar: 0.1,
+    sky: [0x8ec5ff, 0xfff1d6], step: [0x8d7b68, 0x6f6152], floor: 0x6aa85a },
+  { id: "gokdelen", name: "Gökdelen", icon: "🏙️", price: 6000, steps: 26, stepH: 4, stepD: 6, width: 14, seed: 37, block: 0.3, pad: 0.3, pillar: 0.12,
+    sky: [0x2b2d6e, 0xff9e6b], step: [0x5b6478, 0x48506a], floor: 0x3b3f4f },
+];
+const MAP = Object.fromEntries(MAPS.map(m => [m.id, m]));
+// Yükseltmeler (her biri 5 seviye): fiyat = base × (seviye + 1)²
+const UPGRADES = [
+  { id: "guc", name: "Güç", icon: "💪", base: 150, desc: "Fırlatma hızı her seviyede +%10." },
+  { id: "kaucuk", name: "Kauçuk", icon: "🟣", base: 200, desc: "Daha çok sekersin: çarpınca geri sıçrama artar." },
+  { id: "puan", name: "Puan çarpanı", icon: "✨", base: 300, desc: "Bütün puanlar her seviyede +%25." },
+];
+const UP_MAX = 5;
+const upPrice = (u, lvl) => u.base * (lvl + 1) * (lvl + 1);
+const powerMult = () => 1 + 0.1 * save.up.guc;
+const restitution = () => 0.22 + 0.07 * save.up.kaucuk;
+const scoreMult = () => 1 + 0.25 * save.up.puan;
+// Küp Jeton (Küp Evreni platform parası) ile alınanlar
+const PASSES = [
+  { id: "double", name: "2x Para", icon: "💰", jeton: 120, desc: "Her fırlatışta kazandığın para 2 katı. Kalıcı." },
+  { id: "cash1000", name: "1000 Para Paketi", icon: "⚡", jeton: 40, consumable: true, desc: "Anında 💰 1.000. İstediğin kadar alabilirsin." },
+];
+
+// ================================================================ Kayıt
+const SAVE_KEY = "kupTakla";
+function freshSave() {
+  return { money: 0, best: 0, runs: 0, totalScore: 0, bestFlips: 0, bestDist: 0, hits: 0, launcher: "it", owned: { it: true }, map: "merdiven", maps: { merdiven: true },
+    up: { guc: 0, kaucuk: 0, puan: 0 }, passes: {}, giftIds: [], helpSeen: false, muted: false };
+}
+let save = freshSave();
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+  if (s && typeof s === "object") save = { ...save, ...s, owned: { it: true, ...(s.owned || {}) }, maps: { merdiven: true, ...(s.maps || {}) },
+    up: { ...save.up, ...(s.up || {}) }, passes: { ...(s.passes || {}) }, giftIds: Array.isArray(s.giftIds) ? s.giftIds : [] };
+} catch (e) {}
+for (const k of ["money", "best", "runs", "totalScore", "bestFlips", "bestDist", "hits"]) save[k] = Math.floor(Math.max(0, +save[k] || 0));
+for (const u of UPGRADES) save.up[u.id] = clamp(Math.floor(+save.up[u.id] || 0), 0, UP_MAX);
+if (!LAUN[save.launcher] || !save.owned[save.launcher]) save.launcher = "it";
+if (!MAP[save.map] || !save.maps[save.map]) save.map = "merdiven";
+save.helpSeen = !!save.helpSeen; save.muted = !!save.muted;
+let lastSave = 0;
+function persist(force) {
+  if (!force && performance.now() - lastSave < 4000) return;
+  lastSave = performance.now();
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {}
+  reportStats();
+}
+
+// ================================================================ Küp Evreni köprüsü
+const platform = { inside: window.parent !== window, profile: null, reqs: {} };
+function reportStats() {
+  if (!platform.inside) return;
+  parent.postMessage({ type: "kup:stats", stats: { "🏆 En iyi puan": fmt(save.best), "🔄 En çok takla": String(save.bestFlips),
+    "📏 En uzak": save.bestDist + " m", "🚀 Fırlatış": fmt(save.runs), "💰 Para": fmt(save.money) } }, "*");
+}
+function requestPurchase(item, done) {
+  if (!platform.inside) { notify("Küp Jeton ile almak için oyunu Küp Evreni'nden aç (ana klasördeki index.html)"); return; }
+  const reqId = Math.random().toString(36).slice(2);
+  platform.reqs[reqId] = done;
+  parent.postMessage({ type: "kup:purchase", reqId, id: item.id, name: item.name, price: item.jeton, icon: item.icon }, "*");
+}
+addEventListener("message", e => {
+  if (!platform.inside || e.source !== parent) return;
+  const m = e.data || {};
+  if (m.type === "kup:profile") { platform.profile = m; recolorRag(); rerenderOpen(); }
+  else if (m.type === "kup:purchaseResult") {
+    if (platform.profile) platform.profile.jeton = m.jeton;
+    const done = platform.reqs[m.reqId]; delete platform.reqs[m.reqId];
+    if (done) done(!!m.ok);
+    rerenderOpen();
+  }
+  else if (m.type === "kup:gift") receiveGifts(m.gifts);
+});
+if (platform.inside) parent.postMessage({ type: "kup:ready" }, "*");
+
+// ================================================================ Küp Evreni hediyeleri (admin panelinden)
+// kup:gift { gifts: [{ gid, items: [{ key, n }] }] } → uygula, kaydet → kup:giftAck { gid, skipped }
+function applyGiftItem(key, n) {
+  if (key === "money") { save.money = Math.min(1e12, save.money + Math.min(n, 1e9)); return true; }
+  const [kind, id] = key.split(":");
+  if (kind === "launcher") { if (!LAUN[id] || save.owned[id]) return false; save.owned[id] = true; return true; }
+  if (kind === "map") { if (!MAP[id] || save.maps[id]) return false; save.maps[id] = true; return true; }
+  if (kind === "pass") {
+    const p = PASSES.find(x => x.id === id && !x.consumable);
+    if (!p || save.passes[id]) return false;
+    save.passes[id] = true; return true;
+  }
+  return false;
+}
+function receiveGifts(gifts) {
+  save.giftIds = save.giftIds || [];
+  let any = false;
+  const acks = [];
+  for (const g of Array.isArray(gifts) ? gifts : []) {
+    if (!g || !g.gid) continue;
+    const skipped = [];
+    if (!save.giftIds.includes(g.gid)) {
+      for (const it of g.items || []) {
+        const n = Math.max(1, Math.floor(Number(it.n) || 1));
+        if (applyGiftItem(String(it.key), n)) any = true; else skipped.push(String(it.key));
+      }
+      save.giftIds = [g.gid, ...save.giftIds].slice(0, 200);
+    }
+    acks.push({ type: "kup:giftAck", gid: g.gid, skipped });
+  }
+  persist(true);
+  if (platform.inside) for (const a of acks) parent.postMessage(a, "*");
+  if (any) { SFX.cash(); notify("🎁 Hediye alındı!"); updateHud(); rerenderOpen(); }
+}
+
+// ================================================================ Ses (WebAudio ile sentezlenir)
+const A = { ctx: null };
+function initAudio() {
+  if (A.ctx) { if (A.ctx.state === "suspended") A.ctx.resume(); return; }
+  try { A.ctx = (c => { try { const g = c.createGain(), d = c.destination, oku = () => { let s = {}; try { s = JSON.parse(localStorage.getItem("kupSes") || "{}"); } catch (e) {} const v = (s.ana ?? 1) * (s.efekt ?? 1); g.gain.value = v >= 0 && v <= 1 ? v : 1; }; oku(); g.connect(d); Object.defineProperty(c, "destination", { get: () => g }); addEventListener("storage", e => { if (e.key === "kupSes") oku(); }); } catch (e) {} return c; })(new (window.AudioContext || window.webkitAudioContext)()); /* Küp Evreni ses ayarı (Profil → Ses) */ } catch (e) { return; }
+  A.master = A.ctx.createGain(); A.master.gain.value = save.muted ? 0 : 0.5; A.master.connect(A.ctx.destination);
+  A.noise = A.ctx.createBuffer(1, A.ctx.sampleRate, A.ctx.sampleRate);
+  const d = A.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+const audioOn = () => A.ctx && A.ctx.state === "running";
+function tone(freq, dur, type = "sine", gain = 0.1, freqEnd, delay = 0) {
+  if (!audioOn()) return;
+  const t0 = A.ctx.currentTime + delay, o = A.ctx.createOscillator(), g = A.ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t0);
+  if (freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g).connect(A.master); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(dur, gain, freq, type = "lowpass", delay = 0) {
+  if (!audioOn()) return;
+  const t0 = A.ctx.currentTime + delay, s = A.ctx.createBufferSource(), f = A.ctx.createBiquadFilter(), g = A.ctx.createGain();
+  s.buffer = A.noise; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  s.connect(f).connect(g).connect(A.master); s.start(t0, Math.random() * 0.5); s.stop(t0 + dur + 0.05);
+}
+const SFX = {
+  hit: v => { const k = clamp(v / 25, 0.15, 1); noise(0.12 + 0.1 * k, 0.15 + 0.3 * k, 300 + 500 * k); tone(140 + Math.random() * 40, 0.1, "triangle", 0.05 + 0.08 * k, 70); },
+  ouch: () => { const f = 500 + Math.random() * 200; tone(f, 0.18, "triangle", 0.06, f * 0.6); },
+  boing: () => tone(180, 0.35, "sine", 0.14, 720),
+  flip: n => { const f = 660 * Math.pow(2, Math.min(n, 8) / 12); tone(f, 0.18, "triangle", 0.09); tone(f * 1.5, 0.22, "sine", 0.05, undefined, 0.06); },
+  launch: big => { noise(big ? 0.6 : 0.3, big ? 0.45 : 0.2, big ? 600 : 1400, big ? "lowpass" : "bandpass"); tone(big ? 90 : 300, 0.3, "sawtooth", 0.06, big ? 40 : 600); },
+  tick: () => tone(900, 0.03, "square", 0.02),
+  record: () => [659, 784, 1046].forEach((f, i) => tone(f, i === 2 ? 0.35 : 0.18, "triangle", 0.09, undefined, i * 0.12)),
+  cash: () => { [1318, 1760].forEach((f, i) => tone(f, 0.12, "square", 0.04, undefined, i * 0.07)); },
+  click: () => tone(620, 0.05, "square", 0.03),
+  bad: () => tone(200, 0.2, "sawtooth", 0.05, 140),
+};
+
+// ================================================================ 3D sahne
+const canvas = $("game");
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+catch (e) { $("noWebgl").style.display = "flex"; throw e; }
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 900);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 0.75));
+const sun = new THREE.DirectionalLight(0xffffff, 0.75);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 120 });
+scene.add(sun, sun.target);
+const lambert = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, ...extra });
+const MATS = {};
+const matOf = c => MATS[c] || (MATS[c] = lambert(c));
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+let worldGroup = null;
+
+// ================================================================ Dünya (eksenlere hizalı kutular)
+// kutu: { x0, x1, y0, y1, z0, z1, kind: "solid" | "pad", col }
+let boxes = [], course = null;
+function buildCourse(m) {
+  const r = rng(m.seed), list = [];
+  const topY = m.steps * m.stepH, W = m.width / 2;
+  const add = (x0, x1, y0, y1, z0, z1, kind, col) => list.push({ x0, x1, y0, y1, z0, z1, kind, col });
+  // Zemin (her yer) ve başlangıç platformu
+  add(-300, 300, -2, 0, -60, 700, "solid", m.floor);
+  add(-W, W, 0, topY, -8, 2, "solid", m.step[0]);
+  // Basamaklar
+  for (let i = 0; i < m.steps; i++) {
+    const y = topY - (i + 1) * m.stepH, z0 = 2 + i * m.stepD, z1 = z0 + m.stepD;
+    if (y > 0) add(-W, W, 0, y, z0, z1, "solid", m.step[i % 2]);
+    if (i < 3) continue;
+    const top = Math.max(0, y);
+    // Engeller: her basamakta sırayla kutu, direk, zıplatıcı şansı (Godot ile aynı sıra ve sayılar)
+    if (r() < m.block) { const s = 0.8 + r() * 1.6, x = (r() * 2 - 1) * (W - s), h = 0.6 + r() * 1.4;
+      add(x - s / 2, x + s / 2, top, top + h, z0 + 0.1, Math.min(z1, z0 + 0.1 + s), "solid", 0xe07a3f); }
+    if (r() < m.pillar) { const x = (r() * 2 - 1) * (W - 0.6), h = 3 + r() * 4;
+      add(x - 0.3, x + 0.3, top, top + h, z0 + 0.4, z0 + 1, "solid", 0x6c7a91); }
+    if (r() < m.pad) { const s = 1.6 + r() * 1.4, x = (r() * 2 - 1) * (W - s);
+      add(x - s / 2, x + s / 2, top, top + 0.25, z0 + 0.1, z1 - 0.1, "pad", 0xb14bff); }
+  }
+  // Merdiven sonu: düzlükte kutu yığınları ve zıplatıcılar
+  const end = 2 + m.steps * m.stepD;
+  for (let i = 0; i < 14; i++) {
+    const z = end + 6 + i * 7 + r() * 4, x = (r() * 2 - 1) * 10;
+    if (r() < 0.35) add(x - 1.5, x + 1.5, 0, 0.25, z, z + 3, "pad", 0xb14bff);
+    else { const s = 1 + r() * 2, h = 0.8 + r() * 2.5; add(x - s / 2, x + s / 2, 0, h, z, z + s, "solid", [0xe07a3f, 0xf2c14e, 0x4ea5d9][i % 3]); }
+  }
+  add(-30, 30, 0, 8, end + 112, end + 114, "solid", 0x6c7a91);    // en sondaki duvar
+  return { list, topY, end, m };
+}
+function buildWorld() {
+  const m = MAP[save.map];
+  course = buildCourse(m);
+  boxes = course.list;
+  if (worldGroup) scene.remove(worldGroup);
+  worldGroup = new THREE.Group();
+  for (const b of boxes) {
+    const mesh = new THREE.Mesh(BOX, b.kind === "pad" ? lambert(b.col, { emissive: 0x3a0a55 }) : matOf(b.col));
+    mesh.scale.set(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
+    mesh.position.set((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+    mesh.receiveShadow = true; mesh.castShadow = b.kind !== "pad" && b.y0 >= 0 && b.x1 - b.x0 < 50;
+    worldGroup.add(mesh);
+  }
+  // Fırlatıcı modeli (top ve roket için namlu)
+  const l = LAUN[save.launcher];
+  if (l.id === "top" || l.id === "roket") {
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 3.2, 14), lambert(l.id === "roket" ? 0xd9480f : 0x2b2f3a));
+    tube.position.set(0, course.topY + 1.1, -3.2); tube.rotation.x = Math.PI / 2 - 0.5; tube.castShadow = true;
+    worldGroup.add(tube);
+  } else if (l.id === "kizak") {
+    const s = new THREE.Mesh(BOX, matOf(0x8b4a1c)); s.scale.set(1.2, 0.15, 2.4); s.position.set(0, course.topY + 0.08, -0.6); worldGroup.add(s);
+  }
+  scene.add(worldGroup);
+  scene.background = new THREE.Color(m.sky[0]);
+  scene.fog = new THREE.Fog(m.sky[1], 60, 260);
+  document.body.style.background = `linear-gradient(180deg, #${m.sky[0].toString(16).padStart(6, "0")}, #${m.sky[1].toString(16).padStart(6, "0")})`;
+}
+
+// ================================================================ Bez bebek (Verlet)
+// noktalar: { x, y, z, px, py, pz, r }
+let pts = [], ragMeshes = null;
+function avatar() { return (platform.profile && platform.profile.avatar) || { skin: "#e0ac69", shirt: "#ff6b35", pants: "#2b2d42" }; }
+function resetRag() {
+  const ox = 0, oy = course.topY, oz = save.launcher === "it" ? 0.6 : -0.6;
+  pts = RAG.map(([x, y, z, r]) => ({ x: x + ox, y: y + oy, z: z + oz, px: x + ox, py: y + oy, pz: z + oz, r }));
+}
+function buildRagMeshes() {
+  if (ragMeshes) for (const m of ragMeshes.all) scene.remove(m);
+  const a = avatar();
+  const mk = (col) => { const m = new THREE.Mesh(BOX, lambert(col)); m.castShadow = true; scene.add(m); return m; };
+  const head = mk(a.skin), torso = mk(a.shirt);
+  const eyeMat = lambert(0x1b1b1b);
+  for (const sx of [-0.09, 0.09]) { const e = new THREE.Mesh(BOX, eyeMat); e.scale.set(0.14, 0.18, 0.05); e.position.set(sx / 0.44, 0.1 / 0.44, -0.5); e.scale.multiplyScalar(1 / 0.44); head.add(e); }
+  const limbs = LIMBS.map(([, , th, key]) => mk(a[key] || "#888"));
+  ragMeshes = { head, torso, limbs, all: [head, torso, ...limbs] };
+}
+function recolorRag() { if (course) buildRagMeshes(); }
+const V = new THREE.Vector3(), V2 = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0), M4 = new THREE.Matrix4();
+function torsoBasis() {
+  const p = pts;
+  const right = new THREE.Vector3((p[2].x + p[4].x - p[1].x - p[3].x) / 2, (p[2].y + p[4].y - p[1].y - p[3].y) / 2, (p[2].z + p[4].z - p[1].z - p[3].z) / 2).normalize();
+  const up = new THREE.Vector3((p[1].x + p[2].x - p[3].x - p[4].x) / 2, (p[1].y + p[2].y - p[3].y - p[4].y) / 2, (p[1].z + p[2].z - p[3].z - p[4].z) / 2).normalize();
+  const fwd = new THREE.Vector3().crossVectors(right, up).normalize();
+  up.crossVectors(fwd, right).normalize();
+  return { right, up, fwd };
+}
+function drawRag() {
+  const p = pts, b = torsoBasis();
+  M4.makeBasis(b.right, b.up, b.fwd);
+  const t = ragMeshes.torso;
+  t.quaternion.setFromRotationMatrix(M4);
+  t.position.set((p[1].x + p[2].x + p[3].x + p[4].x) / 4, (p[1].y + p[2].y + p[3].y + p[4].y) / 4, (p[1].z + p[2].z + p[3].z + p[4].z) / 4);
+  t.scale.set(0.62, 0.62, 0.3);
+  const h = ragMeshes.head;
+  h.quaternion.copy(t.quaternion); h.position.set(p[0].x, p[0].y, p[0].z); h.scale.setScalar(0.44);
+  LIMBS.forEach(([a, c, th], i) => {
+    const m = ragMeshes.limbs[i];
+    V.set(p[c].x - p[a].x, p[c].y - p[a].y, p[c].z - p[a].z);
+    const len = V.length() || 0.01;
+    m.position.set((p[a].x + p[c].x) / 2, (p[a].y + p[c].y) / 2, (p[a].z + p[c].z) / 2);
+    m.quaternion.setFromUnitVectors(UPV, V.divideScalar(len));
+    m.scale.set(th, len + th * 0.6, th);
+  });
+}
+const boneLen = BONES.map(([a, b]) => Math.hypot(RAG[a][0] - RAG[b][0], RAG[a][1] - RAG[b][1], RAG[a][2] - RAG[b][2]));
+// Bir fizik adımı. Çarpmaları geri bildirir: onHit(nokta, hız, kutu)
+// Yakındaki kutular: her adımda bez bebeğin kutusuna (± NEAR) değenler seçilir, çarpışma sadece onlarla denenir
+const NEAR = 1.5;
+let near = [];
+function physicsStep(dt, onHit) {
+  const g = GRAVITY * dt * dt;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const q of pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+  // Bir adımda en çok bu kadar yol alınır (çok hızlıyken kutuyu atlamasın)
+  let vmax = 0; for (const q of pts) vmax = Math.max(vmax, Math.abs(q.x - q.px), Math.abs(q.y - q.py), Math.abs(q.z - q.pz));
+  const e = NEAR + vmax * 2;
+  near = boxes.filter(b => b.x1 > x0 - e && b.x0 < x1 + e && b.y1 > y0 - e && b.y0 < y1 + e && b.z1 > z0 - e && b.z0 < z1 + e);
+  for (const q of pts) {
+    const vx = (q.x - q.px) * DRAG, vy = (q.y - q.py) * DRAG, vz = (q.z - q.pz) * DRAG;
+    q.px = q.x; q.py = q.y; q.pz = q.z;
+    q.x += vx; q.y += vy - g; q.z += vz;
+  }
+  for (let it = 0; it < ITER; it++) {
+    for (let i = 0; i < BONES.length; i++) {
+      const a = pts[BONES[i][0]], b = pts[BONES[i][1]];
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz) || 1e-6;
+      const k = (d - boneLen[i]) / d * 0.5;
+      a.x += dx * k; a.y += dy * k; a.z += dz * k;
+      b.x -= dx * k; b.y -= dy * k; b.z -= dz * k;
+    }
+    for (let i = 0; i < pts.length; i++) collide(pts[i], dt, it === 0, onHit);
+  }
+}
+function collide(q, dt, first, onHit) {
+  const r = q.r;
+  for (const b of near) {
+    if (q.x <= b.x0 - r || q.x >= b.x1 + r || q.y <= b.y0 - r || q.y >= b.y1 + r || q.z <= b.z0 - r || q.z >= b.z1 + r) continue;
+    // En az içeri girilen yüzden dışarı it
+    let pen = q.y - (b.y0 - r), nx = 0, ny = -1, nz = 0;
+    const c = [[(b.y1 + r) - q.y, 0, 1, 0], [q.x - (b.x0 - r), -1, 0, 0], [(b.x1 + r) - q.x, 1, 0, 0], [q.z - (b.z0 - r), 0, 0, -1], [(b.z1 + r) - q.z, 0, 0, 1]];
+    for (const [p, ax, ay, az] of c) if (p < pen) { pen = p; nx = ax; ny = ay; nz = az; }
+    q.x += nx * pen; q.y += ny * pen; q.z += nz * pen;
+    // Hız: normal bileşen sekme ile ters döner, teğet bileşen sürtünmeyle azalır
+    let vx = q.x - q.px, vy = q.y - q.py, vz = q.z - q.pz;
+    const vn = vx * nx + vy * ny + vz * nz;
+    if (vn < 0) {
+      const sp = -vn / dt;
+      let tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
+      if (first) { const f = Math.hypot(tx, ty, tz) / dt < STATIC_V ? 0 : 1 - FRICTION; tx *= f; ty *= f; tz *= f; }
+      let out = sp < 1.5 ? 0 : -vn * restitution();
+      // Zıplatıcı: ilk değdiği adımda (bütün noktalar) yukarı ve ileri atar, sonra düz zemin gibidir
+      const pad = b.kind === "pad" && ny > 0.5 && run && (!run.padsHit.has(b) || run.padsHit.get(b) === run.steps);
+      if (pad) out = Math.max(-vn, PAD_V * dt);
+      vx = tx + nx * out; vy = ty + ny * out; vz = tz + nz * out;
+      if (pad) vz = Math.max(vz, PAD_FWD * dt);
+      q.px = q.x - vx; q.py = q.y - vy; q.pz = q.z - vz;
+      if (first && onHit) onHit(q, sp, b);
+    }
+  }
+}
+
+// ================================================================ Oyun durumu
+let state = "menu";          // menu | aim | fly | over
+let power = 0, powerT = 0, aiming = false;
+let run = null;               // { t, score, hitPts, flips, flipAcc, lastAng, pads, dist, restT, hits, padsHit: Set }
+let accum = 0;
+const pelvis = () => ({ x: (pts[3].x + pts[4].x) / 2, y: (pts[3].y + pts[4].y) / 2, z: (pts[3].z + pts[4].z) / 2 });
+function startAim() {
+  buildWorld();
+  resetRag();
+  buildRagMeshes();
+  state = "aim"; aiming = false; power = 0; powerT = 0; run = null;
+  for (const id of OVERLAYS) $(id).classList.remove("show");
+  camSnap = true;
+  updateHud();
+}
+function pressLaunch() {
+  if (state !== "aim" || anyOverlay()) return;
+  initAudio();
+  if (!aiming) { aiming = true; powerT = 0; SFX.click(); updateHud(); return; }
+  launch(0.5 + 0.5 * power);
+}
+function launch(p) {
+  const l = LAUN[save.launcher], k = p * powerMult();
+  const fwd = l.v[0] * k, up = l.v[1] * k, spin = l.spin * k;
+  // Hız Verlet'te önceki konumla verilir: v·dt kadar geri
+  pts.forEach((q, i) => {
+    const s = i === 0 || i === 1 || i === 2 || i === 5 || i === 7 ? spin : i === 10 || i === 12 || i === 9 || i === 11 ? -spin : 0;
+    q.px = q.x; q.py = q.y - up * STEP_DT; q.pz = q.z - (fwd + s * 0.5) * STEP_DT;
+  });
+  state = "fly"; aiming = false;
+  run = { t: 0, score: 0, hitPts: 0, flips: 0, flipAcc: 0, lastAng: null, pads: 0, dist: 0, restT: 0, hits: 0, padsHit: new Map(), popT: 0, steps: 0 };
+  SFX.launch(l.id === "top" || l.id === "roket");
+  updateHud();
+}
+function addPts(n) { run.score += n * scoreMult(); }
+function onHit(q, sp, b) {
+  if (state !== "fly") return;
+  if (b.kind === "pad" && !run.padsHit.has(b)) {
+    run.padsHit.set(b, run.steps); run.pads++; addPts(PAD_PTS); SFX.boing();
+    const s = screenPos(q); popText(`🟣 +${Math.round(PAD_PTS * scoreMult())}`, s.x, s.y);
+  }
+  if (sp > HIT_MIN) {
+    const n = (sp - HIT_MIN) * HIT_PTS;
+    run.hitPts += n * scoreMult(); addPts(n); run.hits++;
+    sparks(q, sp);
+    if (run.popT <= 0 && sp > HIT_MIN + 2) {
+      run.popT = 0.18; SFX.hit(sp); if (sp > 14 && Math.random() < 0.5) SFX.ouch();
+      const s = screenPos(q); popText(`💥 +${Math.round(n * scoreMult())}`, s.x, s.y, sp > 18);
+    }
+  }
+}
+function update(dt) {
+  if (state === "aim") {
+    if (aiming) { powerT += dt; power = 0.5 - 0.5 * Math.cos(powerT * Math.PI * 1.25); }
+    accum = 0;   // fırlatılana kadar karakter dimdik bekler (fizik çalışmaz)
+  } else if (state === "fly") {
+    accum += dt;
+    let n = 0;
+    while (accum >= STEP_DT && n++ < 12 && state === "fly") { accum -= STEP_DT; run.steps++; physicsStep(STEP_DT, onHit); }
+    run.t += dt; run.popT -= dt;
+    // Takla: gövdenin yukarı yönünün y-z düzlemindeki açısı birikir
+    const b = torsoBasis(), ang = Math.atan2(b.up.z, b.up.y);
+    if (run.lastAng !== null) {
+      let d = ang - run.lastAng; if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2;
+      run.flipAcc += d;
+      if (Math.abs(run.flipAcc) >= Math.PI * 2) {
+        run.flipAcc -= Math.sign(run.flipAcc) * Math.PI * 2; run.flips++; addPts(FLIP_PTS); SFX.flip(run.flips);
+        const s = screenPos(pts[0]); popText(`🔄 Takla! +${Math.round(FLIP_PTS * scoreMult())}`, s.x, s.y - 30, true);
+      }
+    }
+    run.lastAng = ang;
+    const pv = pelvis();
+    const d = Math.max(0, Math.floor(pv.z));
+    if (d > run.dist) { addPts((d - run.dist) * DIST_PTS); run.dist = d; }
+    // Ağırlık merkezinin hızı (dururken noktaların titremesi birbirini götürür)
+    let cx = 0, cy = 0, cz = 0; for (const q of pts) { cx += q.x - q.px; cy += q.y - q.py; cz += q.z - q.pz; }
+    const v = Math.hypot(cx, cy, cz) / pts.length / STEP_DT;
+    run.restT = v < REST_V ? run.restT + dt : 0;
+    if (run.restT > REST_T || run.t > MAX_T || pv.y < -30) endRun();
+  }
+  updateSparks(dt);
+  updateCamera(dt);
+  if (ragMeshes) drawRag();
+  updateHud();
+}
+let newRecord = false, runMoney = 0;
+function endRun() {
+  state = "over";
+  const score = Math.round(run.score);
+  runMoney = Math.round(score / MONEY_DIV * (save.passes.double ? 2 : 1));
+  newRecord = score > save.best && score > 0;
+  save.money += runMoney; save.runs++; save.totalScore += score; save.hits += run.hits;
+  if (newRecord) save.best = score;
+  save.bestFlips = Math.max(save.bestFlips, run.flips);
+  save.bestDist = Math.max(save.bestDist, run.dist);
+  persist(true);
+  if (newRecord) SFX.record(); else SFX.cash();
+  show("ovOver");
+}
+function goMenu() {
+  state = "menu"; run = null; aiming = false;
+  for (const id of OVERLAYS) $(id).classList.remove("show");
+  buildWorld(); resetRag(); buildRagMeshes(); camSnap = true;
+  show("ovStart"); updateHud();
+}
+
+// ================================================================ Kıvılcımlar (küp parçaları)
+const sparkPool = [];
+const SPARK_COLS = [0xffd23f, 0xff6b35, 0xffffff];
+function sparks(q, sp) {
+  const n = Math.min(6, Math.floor(sp / 6));
+  for (let i = 0; i < n; i++) {
+    let s = sparkPool.find(x => x.life <= 0);
+    if (!s) { if (sparkPool.length > 60) return; s = { mesh: new THREE.Mesh(BOX, matOf(SPARK_COLS[sparkPool.length % 3])), life: 0 }; s.mesh.scale.setScalar(0.12); scene.add(s.mesh); sparkPool.push(s); }
+    s.life = 0.5; s.mesh.visible = true; s.mesh.position.set(q.x, q.y, q.z);
+    s.v = new THREE.Vector3((Math.random() - 0.5) * 6, Math.random() * 6, (Math.random() - 0.5) * 6);
+  }
+}
+function updateSparks(dt) {
+  for (const s of sparkPool) {
+    if (s.life <= 0) continue;
+    s.life -= dt; s.v.y -= GRAVITY * dt; s.mesh.position.addScaledVector(s.v, dt);
+    s.mesh.rotation.x += dt * 8; s.mesh.visible = s.life > 0;
+  }
+}
+
+// ================================================================ Kamera
+let camSnap = true;
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
+function updateCamera(dt) {
+  if (!course) return;
+  const pv = pts.length ? pelvis() : { x: 0, y: course.topY, z: 0 };
+  let tp, tl;
+  if (state === "fly" || state === "over") {
+    tp = new THREE.Vector3(pv.x + 4.5, pv.y + 3.5, pv.z - 6);
+    tl = new THREE.Vector3(pv.x, pv.y + 0.5, pv.z + 2);
+  } else {
+    tp = new THREE.Vector3(5, course.topY + 4.5, -7);
+    tl = new THREE.Vector3(0, course.topY - 3, 8);
+  }
+  if (camSnap) { camPos.copy(tp); camLook.copy(tl); camSnap = false; }
+  else { const k = Math.min(1, dt * 6); camPos.lerp(tp, k); camLook.lerp(tl, k); }
+  camera.position.copy(camPos); camera.lookAt(camLook);
+  sun.position.set(camLook.x + 12, camLook.y + 30, camLook.z - 8); sun.target.position.copy(camLook);
+}
+function screenPos(q) { V2.set(q.x, q.y, q.z).project(camera); return { x: (V2.x + 1) / 2 * innerWidth, y: (1 - V2.y) / 2 * innerHeight }; }
+function frame(t) {
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  if (!anyOverlayBlocking()) update(dt); else { updateCamera(dt); }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+let last = 0;
+window.step = sec => { for (let t = 0; t < sec; t += 1 / 60) update(1 / 60); renderer.render(scene, camera); };
+window.takla = { launch, startAim, pressLaunch, goMenu, get state() { return state; }, get run() { return run; }, get pts() { return pts; }, get course() { return course; }, save: () => save };
+
+// ================================================================ Arayüz
+const OVERLAYS = ["ovStart", "ovPause", "ovOver", "ovShop", "ovHelp"];
+const anyOverlay = () => OVERLAYS.some(id => $(id).classList.contains("show"));
+// Fizik sadece duraklatma, mağaza ve yardım açıkken durur (oyun sonu ve menüde sahne canlı kalır)
+const anyOverlayBlocking = () => ["ovPause", "ovShop", "ovHelp"].some(id => $(id).classList.contains("show")) && state === "fly";
+const topOverlay = () => { for (let i = OVERLAYS.length - 1; i >= 0; i--) if ($(OVERLAYS[i]).classList.contains("show")) return OVERLAYS[i]; return null; };
+function show(id) { renderOpen(id); $(id).classList.add("show"); $(id).scrollTop = 0; updateHud(); }
+function hide(id) {
+  $(id).classList.remove("show");
+  if (id === "ovHelp" && !save.helpSeen) { save.helpSeen = true; persist(true); }
+  rerenderOpen(); updateHud();
+}
+function rerenderOpen() { for (const id of OVERLAYS) if ($(id).classList.contains("show")) renderOpen(id); }
+const lvlDots = n => `<span class="lvl">${Array.from({ length: UP_MAX }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</span>`;
+function renderOpen(id) {
+  document.querySelectorAll("[data-mute]").forEach(b => b.textContent = save.muted ? "🔇 Ses kapalı" : "🔊 Ses açık");
+  if (id === "ovStart") {
+    $("startInfo").textContent = `🏆 En iyi: ${fmt(save.best)}     💰 ${fmt(save.money)}`;
+    $("mapSel").innerHTML = MAPS.map(m => save.maps[m.id] ? `<button class="btn ${save.map === m.id ? "sel" : ""}" data-map="${m.id}">${m.icon} ${esc(m.name)}</button>`
+      : `<button class="btn" data-open-shop>🔒 ${esc(m.name)}</button>`).join("");
+    $("launSel").innerHTML = LAUNCHERS.map(l => save.owned[l.id] ? `<button class="btn ${save.launcher === l.id ? "sel" : ""}" data-lau="${l.id}">${l.icon} ${esc(l.name)}</button>`
+      : `<button class="btn" data-open-shop>🔒 ${esc(l.name)}</button>`).join("");
+    bindSel($("ovStart"));
+  } else if (id === "ovPause") $("pauseInfo").textContent = run ? `Puan: ${fmt(run.score)}` : "";
+  else if (id === "ovOver" && run) {
+    const sm = scoreMult(), rows = [["💥 Çarpmalar", `${run.hits} çarpma`, run.hitPts], ["🔄 Takla", `${run.flips} takla`, run.flips * FLIP_PTS * sm],
+      ["🟣 Zıplatıcı", `${run.pads}`, run.pads * PAD_PTS * sm], ["📏 Mesafe", `${run.dist} m`, run.dist * DIST_PTS * sm]];
+    $("overTitle").textContent = run.flips >= 3 ? "Akrobat!" : run.hits > 40 ? "Paldır küldür!" : "Ah! Durdun!";
+    $("overScore").textContent = fmt(run.score);
+    $("overTable").innerHTML = rows.map(([a, b, c]) => `<tr><td>${a}</td><td class="muted">${b}</td><td class="n">+${fmt(c)}</td></tr>`).join("") +
+      (sm > 1 ? `<tr><td colspan="3" class="muted">✨ Puan çarpanı ×${String(sm).replace(".", ",")} dahil</td></tr>` : "");
+    $("overBest").innerHTML = (newRecord ? `<span class="rec">✨ Yeni rekor!</span> ` : "") + `🏆 En iyi: ${fmt(save.best)}`;
+    $("overMoney").textContent = `💰 +${fmt(runMoney)} para${save.passes.double ? " (2x)" : ""}`;
+  } else if (id === "ovShop") renderShop();
+}
+function bindSel(root) {
+  root.querySelectorAll("[data-map]").forEach(b => b.onclick = () => { save.map = b.dataset.map; SFX.click(); persist(true); goMenuRefresh(); });
+  root.querySelectorAll("[data-lau]").forEach(b => b.onclick = () => { save.launcher = b.dataset.lau; SFX.click(); persist(true); goMenuRefresh(); });
+  root.querySelectorAll("[data-open-shop]").forEach(b => b.onclick = () => { SFX.click(); show("ovShop"); });
+}
+function goMenuRefresh() { if (state === "menu") { buildWorld(); resetRag(); buildRagMeshes(); camSnap = true; } rerenderOpen(); }
+function renderShop() {
+  $("shopMoney").textContent = `💰 ${fmt(save.money)}`;
+  const row = (icon, name, desc, btn) => `<div class="item"><div class="ic">${icon}</div><div><b>${esc(name)}</b><div class="muted">${desc}</div></div>${btn}</div>`;
+  $("launList").innerHTML = LAUNCHERS.map(l => row(l.icon, l.name, esc(l.desc),
+    save.owned[l.id] ? (save.launcher === l.id ? `<button class="btn" disabled>Seçili</button>` : `<button class="btn green" data-lau="${l.id}">Seç</button>`)
+      : `<button class="btn gold" data-buyl="${l.id}" ${save.money < l.price ? "disabled" : ""}>💰 ${fmt(l.price)}</button>`)).join("");
+  $("mapList").innerHTML = MAPS.map(m => row(m.icon, m.name, `${m.steps} basamak`,
+    save.maps[m.id] ? (save.map === m.id ? `<button class="btn" disabled>Seçili</button>` : `<button class="btn green" data-map="${m.id}">Seç</button>`)
+      : `<button class="btn gold" data-buym="${m.id}" ${save.money < m.price ? "disabled" : ""}>💰 ${fmt(m.price)}</button>`)).join("");
+  $("upList").innerHTML = UPGRADES.map(u => { const lv = save.up[u.id];
+    return row(u.icon, u.name, esc(u.desc) + lvlDots(lv), lv >= UP_MAX ? `<button class="btn" disabled>En üst</button>`
+      : `<button class="btn gold" data-up="${u.id}" ${save.money < upPrice(u, lv) ? "disabled" : ""}>💰 ${fmt(upPrice(u, lv))}</button>`); }).join("");
+  const j = platform.profile ? platform.profile.jeton : null;
+  $("shopJeton").textContent = j == null ? "" : `Küp Jeton bakiyen: KJ ${fmt(j)}`;
+  $("passList").innerHTML = PASSES.map(p => row(p.icon, p.name, esc(p.desc),
+    !p.consumable && save.passes[p.id] ? `<button class="btn" disabled>✔ Sende</button>` : `<button class="btn go" style="font-size:14px" data-pass="${p.id}">KJ ${p.jeton}</button>`)).join("");
+  $("shopNote").textContent = platform.inside ? "Satın alımı Küp Evreni onaylar; Küp Jeton bakiyenden düşer." : "Küp Jeton ile almak için oyunu Küp Evreni'nden aç.";
+  const sh = $("ovShop");
+  bindSel(sh);
+  sh.querySelectorAll("[data-buyl]").forEach(b => b.onclick = () => buy(LAUN[b.dataset.buyl], () => { save.owned[b.dataset.buyl] = true; save.launcher = b.dataset.buyl; }));
+  sh.querySelectorAll("[data-buym]").forEach(b => b.onclick = () => buy(MAP[b.dataset.buym], () => { save.maps[b.dataset.buym] = true; save.map = b.dataset.buym; }));
+  sh.querySelectorAll("[data-up]").forEach(b => b.onclick = () => { const u = UPGRADES.find(x => x.id === b.dataset.up);
+    buy({ name: `${u.name} ${save.up[u.id] + 1}. seviye`, icon: u.icon, price: upPrice(u, save.up[u.id]) }, () => { save.up[u.id]++; }); });
+  sh.querySelectorAll("[data-pass]").forEach(b => b.onclick = () => {
+    const p = PASSES.find(x => x.id === b.dataset.pass);
+    requestPurchase(p, ok => {
+      if (!ok) return;
+      if (p.consumable) { save.money += 1000; notify("⚡ +💰1.000"); }
+      else { save.passes[p.id] = true; notify(`${p.icon} ${p.name} senin!`); }
+      SFX.cash(); persist(true); updateHud(); rerenderOpen();
+    });
+  });
+}
+function buy(item, apply) {
+  if (save.money < item.price) { SFX.bad(); notify(`Yetersiz para (${fmt(save.money)} / ${fmt(item.price)})`); return; }
+  save.money -= item.price; apply();
+  SFX.cash(); notify(`${item.icon} ${item.name} alındı!`);
+  persist(true); updateHud(); goMenuRefresh();
+}
+function updateHud() {
+  setText($("money"), "💰 " + fmt(save.money));
+  const fly = state === "fly";
+  $("score").style.display = fly ? "" : "none";
+  if (fly && run) { setText($("score"), fmt(run.score)); setText($("sub"), `🔄 ${run.flips}   📏 ${run.dist} m   💥 ${run.hits}`); }
+  else setText($("sub"), state === "aim" ? `${MAP[save.map].icon} ${MAP[save.map].name} · ${LAUN[save.launcher].icon} ${LAUN[save.launcher].name}` : "");
+  $("pause").style.display = (fly || state === "aim") && !anyOverlay() ? "" : "none";
+  $("launchBox").style.display = state === "aim" && !anyOverlay() ? "flex" : "none";
+  $("powerBar").style.display = aiming ? "" : "none";
+  $("powerFill").style.width = Math.round(power * 100) + "%";
+  setText($("btnLaunch"), aiming ? "✋ BIRAK!" : "🚀 FIRLAT");
+}
+function pause() { if ((state === "fly" || state === "aim") && !anyOverlay()) { SFX.click(); show("ovPause"); } }
+function toggleMute() {
+  save.muted = !save.muted;
+  if (A.master) A.master.gain.value = save.muted ? 0 : 0.5;
+  SFX.click(); persist(true); rerenderOpen();
+}
+function exitGame() {
+  SFX.click(); persist(true);
+  goMenu();
+  if (platform.inside) parent.postMessage({ type: "kup:exit" }, "*");
+}
+
+// ================================================================ Girdi
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => { SFX.click(); hide(b.closest(".overlay").id); }));
+document.querySelectorAll("[data-open]").forEach(b => b.addEventListener("click", () => { SFX.click(); show(b.dataset.open); }));
+document.querySelectorAll("[data-play]").forEach(b => b.addEventListener("click", () => { SFX.click(); startAim(); }));
+document.querySelectorAll("[data-menu]").forEach(b => b.addEventListener("click", () => { SFX.click(); goMenu(); }));
+document.querySelectorAll("[data-mute]").forEach(b => b.addEventListener("click", toggleMute));
+document.querySelectorAll("[data-exit]").forEach(b => b.addEventListener("click", exitGame));
+$("btnPlay").onclick = () => { SFX.click(); startAim(); };
+$("btnResume").onclick = () => { SFX.click(); hide("ovPause"); };
+$("pause").addEventListener("pointerdown", e => e.stopPropagation());
+$("pause").onclick = pause;
+$("btnLaunch").addEventListener("pointerdown", e => { e.stopPropagation(); e.preventDefault(); pressLaunch(); });
+addEventListener("pointerdown", () => initAudio(), true);
+canvas.addEventListener("pointerdown", e => {
+  if (e.button !== 0 && e.pointerType === "mouse") return;
+  e.preventDefault();
+  pressLaunch();
+});
+addEventListener("keydown", e => {
+  initAudio();
+  if (e.repeat) return;
+  const k = e.code;
+  if (k === "Escape" || k === "KeyP") {
+    const o = topOverlay();
+    if (o === "ovShop" || o === "ovHelp" || o === "ovPause") { SFX.click(); hide(o); }
+    else pause();
+    return;
+  }
+  if (k === "Space" || k === "Enter" || k === "NumpadEnter") {
+    e.preventDefault();
+    if (state === "aim" && !anyOverlay()) pressLaunch();
+    else if (topOverlay() === "ovOver" || topOverlay() === "ovStart") { SFX.click(); startAim(); }
+  }
+  if (k === "KeyR" && (state === "fly" || state === "over") && (!anyOverlay() || topOverlay() === "ovOver")) { SFX.click(); startAim(); }
+});
+addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("visibilitychange", () => { if (document.hidden) { if ((state === "fly" || state === "aim") && !anyOverlay()) show("ovPause"); persist(true); } });
+function resize() {
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = innerWidth < innerHeight ? 75 : 60;
+  camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+
+// ================================================================ Başlat
+buildWorld();
+resetRag();
+buildRagMeshes();
+resize();
+show("ovStart");
+if (!save.helpSeen) show("ovHelp");
+updateHud();
+persist(true);
+setInterval(() => persist(true), 10000);
+requestAnimationFrame(t => { last = t; frame(t); });
+</script>
+</body>
+</html>
